@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
 
@@ -73,6 +73,17 @@ add_executable(test_disasm tests/disasm/test_disasm.cpp)
 target_link_libraries(test_disasm PRIVATE isadiff_core)
 add_test(NAME disasm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/disasm/run.sh
   $<TARGET_FILE:test_disasm> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/disasm)
+
+# Optional: Embench IoT sources (outside this repository) for tests on real
+# code, and the include flags they need (board support, libc headers).
+set(ISADIFF_EMBENCH_DIR "" CACHE PATH "Embench IoT checkout, for optional tests")
+set(ISADIFF_EMBENCH_FLAGS "" CACHE STRING "Extra flags to compile Embench (e.g. -I<board dir> -isystem <libc headers>)")
+
+add_executable(test_machine tests/machine/test_machine.cpp)
+target_link_libraries(test_machine PRIVATE isadiff_core)
+add_test(NAME machine COMMAND bash ${CMAKE_SOURCE_DIR}/tests/machine/run.sh
+  $<TARGET_FILE:test_machine> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/machine
+  "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
 
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
