@@ -34,9 +34,14 @@ if(APPLE)
   target_link_options(isadiff-pass PRIVATE -undefined dynamic_lookup)
 endif()
 
-# Analysis tool, linked against the shared libLLVM.
+# Analysis tool, linked against the shared libLLVM. The core is a static
+# library so tests can link it too.
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp)
+target_include_directories(isadiff_core PUBLIC tool)
+target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
+
 add_executable(isadiff tool/main.cpp)
-target_link_libraries(isadiff PRIVATE llvm_headers LLVM)
+target_link_libraries(isadiff PRIVATE isadiff_core)
 target_compile_definitions(isadiff PRIVATE ISADIFF_VERSION="${PROJECT_VERSION}")
 
 # Smoke tests: `ctest --test-dir build`.
@@ -48,6 +53,10 @@ add_test(NAME pass-loads-in-clang COMMAND sh -c
 add_test(NAME pass-loads-in-opt COMMAND sh -c
   "echo 'define i32 @f(i32 %x) { ret i32 %x }' | ${LLVM_TOOLS_BINARY_DIR}/opt -load-pass-plugin=$<TARGET_FILE:isadiff-pass> -passes=isadiff-stamp -disable-output")
 set_tests_properties(pass-loads-in-clang pass-loads-in-opt PROPERTIES PASS_REGULAR_EXPRESSION "isadiff: .*: 1 functions")
+
+add_executable(test_format tests/format/test_format.cpp)
+target_link_libraries(test_format PRIVATE isadiff_core)
+add_test(NAME format COMMAND test_format ${CMAKE_SOURCE_DIR}/tests/format)
 
 # Odin GUI: `cmake --build build --target gui` (not part of the default build).
 find_program(ODIN odin)

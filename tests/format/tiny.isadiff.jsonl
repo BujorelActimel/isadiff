@@ -1,0 +1,55 @@
+{"rec":"meta","format":"isadiff-inspect","version":"0.1","tool":"isadiff test","created":"2026-12-30T00:00:00Z","mode":"per-target-ir"}
+{"rec":"target","name":"m33","triple":"thumbv8m.main-none-eabi","cpu":"cortex-m33","features":"","flags":"-Oz","compiler":"clang 23.1.7"}
+{"rec":"target","name":"rv32","triple":"riscv32-unknown-elf","cpu":"generic-rv32","features":"+m,+c","flags":"-Oz","compiler":"clang 23.1.7"}
+{"rec":"function","name":"add","targets":{"m33":{"total":4,"attributed":4,"data":0,"coverage":100.0,"no_origin":{}},"rv32":{"total":4,"attributed":4,"data":0,"coverage":100.0,"no_origin":{}}}}
+{"rec":"ir","target":"m33","function":"add","kind":"function","text":"define i32 @add(i32 %a, i32 %b) {"}
+{"rec":"ir","target":"m33","function":"add","kind":"block","text":"entry:"}
+{"rec":"ir","target":"m33","function":"add","kind":"inst","text":"%add = add nsw i32 %b, %a","state":"code","group":"g0","src":"add.c:1:33","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"ir","target":"m33","function":"add","kind":"inst","text":"ret i32 %add","state":"code","group":"g1","src":"add.c:1:25","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"ir","target":"m33","function":"add","kind":"end","text":"}"}
+{"rec":"insn","target":"m33","function":"add","kind":"function","text":"add:"}
+{"rec":"insn","target":"m33","function":"add","kind":"code","addr":"0x0","size":2,"bytes":"0844","asm":"add r0, r1","class":"alu","group":"g0","group_kind":"1:1","ir":"%add = add nsw i32 %b, %a","src":"add.c:1:33","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"insn","target":"m33","function":"add","kind":"code","addr":"0x2","size":2,"bytes":"7047","asm":"bx lr","class":"ret","group":"g1","group_kind":"1:1","ir":"ret i32 %add","src":"add.c:1:25","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"ir","target":"rv32","function":"add","kind":"function","text":"define i32 @add(i32 %a, i32 %b) {"}
+{"rec":"ir","target":"rv32","function":"add","kind":"block","text":"entry:"}
+{"rec":"ir","target":"rv32","function":"add","kind":"inst","text":"%add = add nsw i32 %b, %a","state":"code","group":"g0","src":"add.c:1:33","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"ir","target":"rv32","function":"add","kind":"inst","text":"ret i32 %add","state":"code","group":"g1","src":"add.c:1:25","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"ir","target":"rv32","function":"add","kind":"end","text":"}"}
+{"rec":"insn","target":"rv32","function":"add","kind":"function","text":"add:"}
+{"rec":"insn","target":"rv32","function":"add","kind":"code","addr":"0x0","size":2,"bytes":"2e95","asm":"c.add a0, a1","class":"alu","group":"g0","group_kind":"1:1","ir":"%add = add nsw i32 %b, %a","src":"add.c:1:33","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"insn","target":"rv32","function":"add","kind":"code","addr":"0x2","size":2,"bytes":"8280","asm":"c.jr ra","class":"ret","group":"g1","group_kind":"1:1","ir":"ret i32 %add","src":"add.c:1:25","src_text":"int add(int a, int b) { return a + b; }"}
+{"rec":"group","id":"g0","kind":"1:1","confidence":"exact","src":"add.c:1:33","src_text":"int add(int a, int b) { return a + b; }","bytes":{"m33":2,"rv32":2},"ir":{"m33":["%add = add nsw i32 %b, %a"],"rv32":["%add = add nsw i32 %b, %a"]},"asm":{"m33":["add r0, r1"],"rv32":["c.add a0, a1"]}}
+{"rec":"group","id":"g1","kind":"1:1","confidence":"exact","src":"add.c:1:25","src_text":"int add(int a, int b) { return a + b; }","bytes":{"m33":2,"rv32":2},"ir":{"m33":["ret i32 %add"],"rv32":["ret i32 %add"]},"asm":{"m33":["bx lr"],"rv32":["c.jr ra"]}}
+{"rec":"function","name":"k","targets":{"m33":{"total":16,"attributed":8,"data":4,"coverage":66.7,"no_origin":{"frame":4}},"rv32":{"total":16,"attributed":16,"data":0,"coverage":100.0,"no_origin":{}}}}
+{"rec":"ir","target":"m33","function":"k","kind":"function","text":"define i32 @k(i32 %a, i32 %b) {"}
+{"rec":"ir","target":"m33","function":"k","kind":"block","text":"entry:"}
+{"rec":"ir","target":"m33","function":"k","kind":"inst","text":"%shr = lshr i32 %b, 3","state":"folded","group":"g2","src":"add.c:2:40","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","folded_into":["%xor = xor i32 %shr, %a"]}
+{"rec":"ir","target":"m33","function":"k","kind":"inst","text":"%xor = xor i32 %shr, %a","state":"code","group":"g2","src":"add.c:2:34","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"m33","function":"k","kind":"inst","text":"%add = add i32 %xor, 305419896","state":"code","group":"g3","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"m33","function":"k","kind":"inst","text":"ret i32 %add","state":"eliminated","group":null,"src":"add.c:2:23","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","info":{"note":"return merged into pop {r7, pc}"}}
+{"rec":"ir","target":"m33","function":"k","kind":"end","text":"}"}
+{"rec":"insn","target":"m33","function":"k","kind":"function","text":"k:"}
+{"rec":"insn","target":"m33","function":"k","kind":"code","addr":"0x0","size":2,"bytes":"80b5","asm":"push {r7, lr}","class":"store","group":null,"reason":"frame","ir":null,"src":null}
+{"rec":"insn","target":"m33","function":"k","kind":"code","addr":"0x2","size":4,"bytes":"80ead100","asm":"eor.w r0, r0, r1, lsr #3","class":"alu","group":"g2","group_kind":"1:n","ir":"%xor = xor i32 %shr, %a","src":"add.c:2:34","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"m33","function":"k","kind":"code","addr":"0x6","size":2,"bytes":"0149","asm":"ldr r1, [pc, #4]","class":"load","group":"g3","group_kind":"n:m","ir":"%add = add i32 %xor, 305419896","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","info":{"MIR":"tLDRpci"}}
+{"rec":"insn","target":"m33","function":"k","kind":"code","addr":"0x8","size":2,"bytes":"0844","asm":"add r0, r1","class":"alu","group":"g3","group_kind":"n:m","ir":"%add = add i32 %xor, 305419896","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"m33","function":"k","kind":"code","addr":"0xa","size":2,"bytes":"80bd","asm":"pop {r7, pc}","class":"ret","group":null,"reason":"frame","ir":null,"src":null}
+{"rec":"insn","target":"m33","function":"k","kind":"data","addr":"0xc","size":4,"bytes":"78563412","asm":".word 0x12345678","class":"other","group":null,"ir":null,"src":null}
+{"rec":"ir","target":"rv32","function":"k","kind":"function","text":"define i32 @k(i32 %a, i32 %b) {"}
+{"rec":"ir","target":"rv32","function":"k","kind":"block","text":"entry:"}
+{"rec":"ir","target":"rv32","function":"k","kind":"inst","text":"%shr = lshr i32 %b, 3","state":"code","group":"g2","src":"add.c:2:40","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"rv32","function":"k","kind":"inst","text":"%xor = xor i32 %shr, %a","state":"code","group":"g2","src":"add.c:2:34","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"rv32","function":"k","kind":"inst","text":"%add = add i32 %xor, 305419896","state":"code","group":"g3","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"rv32","function":"k","kind":"inst","text":"ret i32 %add","state":"code","group":"g4","src":"add.c:2:23","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"ir","target":"rv32","function":"k","kind":"end","text":"}"}
+{"rec":"insn","target":"rv32","function":"k","kind":"function","text":"k:"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0x0","size":2,"bytes":"8d81","asm":"c.srli a1, 3","class":"alu","group":"g2","group_kind":"1:n","ir":"%shr = lshr i32 %b, 3","src":"add.c:2:40","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0x2","size":2,"bytes":"2d8d","asm":"c.xor a0, a1","class":"alu","group":"g2","group_kind":"1:n","ir":"%xor = xor i32 %shr, %a","src":"add.c:2:34","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0x4","size":4,"bytes":"b7553412","asm":"lui a1, 74565","class":"alu","group":"g3","group_kind":"n:m","ir":"%add = add i32 %xor, 305419896","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0x8","size":4,"bytes":"93858567","asm":"addi a1, a1, 1656","class":"alu","group":"g3","group_kind":"n:m","ir":"%add = add i32 %xor, 305419896","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0xc","size":2,"bytes":"2e95","asm":"c.add a0, a1","class":"alu","group":"g3","group_kind":"n:m","ir":"%add = add i32 %xor, 305419896","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"insn","target":"rv32","function":"k","kind":"code","addr":"0xe","size":2,"bytes":"8280","asm":"c.jr ra","class":"ret","group":"g4","group_kind":"1:1","ir":"ret i32 %add","src":"add.c:2:23","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }"}
+{"rec":"group","id":"g2","kind":"1:n","confidence":"structural","src":"add.c:2:34","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","bytes":{"m33":4,"rv32":4},"ir":{"m33":["%shr = lshr i32 %b, 3","%xor = xor i32 %shr, %a"],"rv32":["%shr = lshr i32 %b, 3","%xor = xor i32 %shr, %a"]},"asm":{"m33":["eor.w r0, r0, r1, lsr #3"],"rv32":["c.srli a1, 3","c.xor a0, a1"]}}
+{"rec":"group","id":"g3","kind":"n:m","confidence":"structural","src":"add.c:2:46","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","bytes":{"m33":4,"rv32":10},"ir":{"m33":["%add = add i32 %xor, 305419896"],"rv32":["%add = add i32 %xor, 305419896"]},"asm":{"m33":["ldr r1, [pc, #4]","add r0, r1"],"rv32":["lui a1, 74565","addi a1, a1, 1656","c.add a0, a1"]}}
+{"rec":"group","id":"g4","kind":"1:1","confidence":"location","src":"add.c:2:23","src_text":"int k(int a, int b) { return (a ^ (b >> 3)) + 0x12345678; }","bytes":{"m33":0,"rv32":2},"ir":{"m33":[],"rv32":["ret i32 %add"]},"asm":{"m33":[],"rv32":["c.jr ra"]}}
+{"rec":"summary","targets":{"m33":{"total":20,"attributed":12,"data":4,"coverage":75.0,"no_origin":{"frame":4}},"rv32":{"total":20,"attributed":20,"data":0,"coverage":100.0,"no_origin":{}}}}
