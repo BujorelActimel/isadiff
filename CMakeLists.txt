@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(isadiff VERSION 0.0.1 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+
+# LLVM 23. Override with -DLLVM_DIR=$(llvm-config --cmakedir).
+# (LLVM's package only matches an exact major.minor, so check the major here.)
+find_package(LLVM REQUIRED CONFIG HINTS /opt/homebrew/opt/llvm)
+if(NOT LLVM_VERSION_MAJOR EQUAL 23)
+  message(FATAL_ERROR "LLVM 23 required, found ${LLVM_PACKAGE_VERSION} in ${LLVM_DIR}")
+endif()
+message(STATUS "LLVM ${LLVM_PACKAGE_VERSION} in ${LLVM_DIR}")
+
+# Compile settings shared by everything that includes LLVM headers. They must
+# match how LLVM was built (RTTI, exceptions), or plugins fail to load.
+add_library(llvm_headers INTERFACE)
+target_include_directories(llvm_headers SYSTEM INTERFACE ${LLVM_INCLUDE_DIRS})
+separate_arguments(llvm_defs UNIX_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_options(llvm_headers INTERFACE ${llvm_defs}
+  $<$<NOT:$<BOOL:${LLVM_ENABLE_RTTI}>>:-fno-rtti>
+  $<$<NOT:$<BOOL:${LLVM_ENABLE_EH}>>:-fno-exceptions>)
+
+# Pass plugin, loaded by clang/opt. It must not link LLVM: its LLVM symbols
+# resolve against the host process, or it would carry a second copy of LLVM.
+add_library(isadiff-pass MODULE pass/plugin.cpp)
+target_link_libraries(isadiff-pass PRIVATE llvm_headers)
+set_target_properties(isadiff-pass PROPERTIES
+  OUTPUT_NAME isadiff SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX})
+if(APPLE)
+  target_link_options(isadiff-pass PRIVATE -undefined dynamic_lookup)
+endif()
+
+# Analysis tool, linked against the shared libLLVM.
+add_executable(isadiff tool/main.cpp)
+target_link_libraries(isadiff PRIVATE llvm_headers LLVM)
+target_compile_definitions(isadiff PRIVATE ISADIFF_VERSION="${PROJECT_VERSION}")
+
+# Odin GUI: `cmake --build build --target gui` (not part of the default build).
+find_program(ODIN odin)
+if(ODIN)
+  add_custom_target(gui
+    COMMAND ${ODIN} build ${CMAKE_SOURCE_DIR}/gui -out:${CMAKE_BINARY_DIR}/bin/isadiff-gui
+    USES_TERMINAL)
+endif()
