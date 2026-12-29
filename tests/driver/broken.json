@@ -1,0 +1,4 @@
+{
+  "sources": ["b.c", "broken.c"],
+  "targets": [{"name": "rv32", "flags": ["--target=riscv32-unknown-elf"]}]
+}
