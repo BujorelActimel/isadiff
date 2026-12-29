@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
 
@@ -63,6 +63,11 @@ add_executable(test_object tests/object/test_object.cpp)
 target_link_libraries(test_object PRIVATE isadiff_core)
 add_test(NAME object COMMAND bash ${CMAKE_SOURCE_DIR}/tests/object/run.sh
   $<TARGET_FILE:test_object> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/object)
+
+add_executable(test_lines tests/lines/test_lines.cpp)
+target_link_libraries(test_lines PRIVATE isadiff_core)
+add_test(NAME lines COMMAND bash ${CMAKE_SOURCE_DIR}/tests/lines/run.sh
+  $<TARGET_FILE:test_lines> $<TARGET_FILE:isadiff-pass> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/lines)
 
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
