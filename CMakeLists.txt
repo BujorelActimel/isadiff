@@ -39,6 +39,16 @@ add_executable(isadiff tool/main.cpp)
 target_link_libraries(isadiff PRIVATE llvm_headers LLVM)
 target_compile_definitions(isadiff PRIVATE ISADIFF_VERSION="${PROJECT_VERSION}")
 
+# Smoke tests: `ctest --test-dir build`.
+enable_testing()
+add_test(NAME tool-version COMMAND isadiff --version)
+set_tests_properties(tool-version PROPERTIES PASS_REGULAR_EXPRESSION "^isadiff ${PROJECT_VERSION} ")
+add_test(NAME pass-loads-in-clang COMMAND sh -c
+  "echo 'int f(int x) { return x + 1; }' | ${LLVM_TOOLS_BINARY_DIR}/clang --target=riscv32-unknown-elf -Oz -g -x c - -c -o /dev/null -fpass-plugin=$<TARGET_FILE:isadiff-pass>")
+add_test(NAME pass-loads-in-opt COMMAND sh -c
+  "echo 'define i32 @f(i32 %x) { ret i32 %x }' | ${LLVM_TOOLS_BINARY_DIR}/opt -load-pass-plugin=$<TARGET_FILE:isadiff-pass> -passes=isadiff-stamp -disable-output")
+set_tests_properties(pass-loads-in-clang pass-loads-in-opt PROPERTIES PASS_REGULAR_EXPRESSION "isadiff: .*: 1 functions")
+
 # Odin GUI: `cmake --build build --target gui` (not part of the default build).
 find_program(ODIN odin)
 if(ODIN)

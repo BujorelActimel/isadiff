@@ -9,10 +9,27 @@ Works with any language that has an LLVM front end (C and C++ via clang, Rust vi
 
 ## Build
 
-Needs LLVM 23 (e.g. Homebrew `llvm`), CMake, Ninja and a C++17 compiler; [Odin](https://odin-lang.org) for the GUI.
+Tested with:
+
+| Tool | Version |
+|---|---|
+| LLVM (clang, opt, libLLVM) | 23.1.7 (Homebrew `llvm`) |
+| CMake, Ninja | any recent |
+| C++ compiler | C++17 (Apple clang or clang) |
+| [Odin](https://odin-lang.org) (GUI only) | `dev-2026-10:84bc3fc21` |
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # add -DLLVM_DIR=$(llvm-config --cmakedir) if LLVM is elsewhere
 cmake --build build                  # build/bin/isadiff, build/lib/libisadiff.dylib
 cmake --build build --target gui     # build/bin/isadiff-gui
+ctest --test-dir build               # smoke tests
+```
+
+## Pass plugin
+
+The plugin runs at the end of the optimization pipeline. Use it from clang or opt (both from the same LLVM 23):
+
+```sh
+clang --target=riscv32-unknown-elf -Oz -g -c -fpass-plugin=build/lib/libisadiff.dylib t.c -o t.o
+opt -load-pass-plugin=build/lib/libisadiff.dylib -passes=isadiff-stamp t.ll -S -o -
 ```
