@@ -64,4 +64,7 @@ if(ODIN)
   add_custom_target(gui
     COMMAND ${ODIN} build ${CMAKE_SOURCE_DIR}/gui -out:${CMAKE_BINARY_DIR}/bin/isadiff-gui
     USES_TERMINAL)
+  # The Odin reader must load what the C++ writer produces (golden file).
+  add_test(NAME gui-format COMMAND ${ODIN} test gui/format -out:${CMAKE_BINARY_DIR}/bin/test-gui-format
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
