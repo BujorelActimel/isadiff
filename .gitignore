@@ -1,0 +1,10 @@
+/*
+!/.gitignore
+!/CMakeLists.txt
+!/README.md
+!/LICENSE
+!/pass/
+!/tool/
+!/gui/
+!/tests/
+!/docs/
