@@ -1,0 +1,51 @@
+// Driver: reads a project config and compiles every source for every target
+// with the pass plugin. See docs/config.md.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace isadiff {
+
+struct TargetConfig {
+  std::string name;
+  std::vector<std::string> flags; // e.g. --target=..., -mcpu=...
+};
+
+struct Config {
+  std::string dir; // the config file's directory; relative paths start here
+  std::vector<std::string> sources;
+  std::vector<std::string> common_flags;
+  std::vector<std::string> include; // flags such as -Iinclude, relative to dir
+  std::vector<TargetConfig> targets;
+  std::string llvm_prefix = "/opt/homebrew/opt/llvm";
+  std::string out_dir = "build/isadiff";
+};
+
+// One compilation: one source for one target.
+struct Unit {
+  unsigned target = 0, source = 0;
+  std::string object, sidetable, log;
+  std::vector<std::string> command; // for error messages and the identity check
+};
+
+struct Build {
+  Config config;
+  std::string clang, plugin;
+  std::string clang_version; // first line of `clang --version`
+  std::vector<Unit> units;    // target-major: all sources of target 0, then 1, ...
+};
+
+// Returns "" on success, else an error message.
+std::string load_config(const std::string &path, Config &out);
+
+// Compiles all units in parallel. Returns "" if every unit compiled, else the
+// failed units' command lines and compiler errors.
+std::string run_build(const Config &config, Build &out);
+
+// Runs a program with stdout and stderr redirected to `log`. `env` entries
+// ("NAME=value") are added to the current environment. Returns the exit code
+// (-1 if it could not run).
+int run(const std::vector<std::string> &command, const std::string &log, const std::vector<std::string> &env = {});
+
+} // namespace isadiff
