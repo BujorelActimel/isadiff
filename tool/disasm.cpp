@@ -47,6 +47,8 @@ u32 control_flow(StringRef mnemonic, StringRef operands) {
 
 // Multiply and divide are plain ALU instructions to MC; tell them apart by name.
 u32 classify(const MCInstrDesc &d, StringRef mnemonic, StringRef operands) {
+  if (mnemonic == "nop" || mnemonic == "c.nop") // hints may be marked as having side effects
+    return CLASS_OTHER;
   if (u32 c = control_flow(mnemonic, operands); c != NONE)
     return c;
   if (d.isReturn())
