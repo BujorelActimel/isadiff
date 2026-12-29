@@ -1,25 +1,254 @@
-// isadiff pass plugin. Load with clang -fpass-plugin=libisadiff.dylib, or
+// isadiff pass plugin. After optimization, it gives every IR instruction a
+// unique ID (1, 2, ... in module order; 0 means "no origin") and makes that ID
+// the instruction's debug line. Code generation then carries the ID to every
+// machine instruction, and the DWARF line table maps machine addresses to IDs.
+//
+// Before replacing the debug locations, it writes a side table (JSON) with
+// what the IDs replace: the real source location, the IR text, the block, and
+// the operand IDs. See docs/sidetable.md.
+//
+// Load with clang -fpass-plugin=libisadiff.dylib (runs at OptimizerLast), or
 // opt -load-pass-plugin=libisadiff.dylib -passes=isadiff-stamp.
+// Side table path: $ISADIFF_SIDETABLE, or opt's -isadiff-sidetable=<path>.
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/Demangle/Demangle.h"
+#include "llvm/IR/DIBuilder.h"
+#include "llvm/IR/DebugInfo.h"
+#include "llvm/IR/DebugInfoMetadata.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ModuleSlotTracker.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Plugins/PassPlugin.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
+
+#include <cstdlib>
+#include <string>
+#include <vector>
 
 using namespace llvm;
 
+static cl::opt<std::string> SideTablePath("isadiff-sidetable", cl::desc("Write the isadiff side table to this file"));
+
 namespace {
+
+// Removes metadata attachments (", !dbg !12", " !dbg !9", ", !tbaa !{...}")
+// from printed IR. They change between runs and mean nothing to a reader.
+std::string strip_metadata(StringRef s) {
+  std::string out;
+  size_t i = 0;
+  while (i < s.size()) {
+    // An attachment: [","] " !" name " !" (number | "{...}")
+    size_t start = i;
+    size_t j = i;
+    if (s[j] == ',')
+      ++j;
+    if (j + 2 < s.size() && s[j] == ' ' && s[j + 1] == '!' && (isAlpha(s[j + 2]) || s[j + 2] == '_')) {
+      size_t k = j + 2;
+      while (k < s.size() && (isAlnum(s[k]) || s[k] == '_' || s[k] == '.'))
+        ++k;
+      if (k + 1 < s.size() && s[k] == ' ' && s[k + 1] == '!') {
+        k += 2;
+        if (k < s.size() && s[k] == '{') {
+          while (k < s.size() && s[k] != '}')
+            ++k;
+          ++k;
+        } else {
+          while (k < s.size() && isDigit(s[k]))
+            ++k;
+        }
+        i = k;
+        continue;
+      }
+    }
+    out += s[start];
+    i = start + 1;
+  }
+  return out;
+}
+
+struct SideTable {
+  Module &M;
+  const DenseMap<const Instruction *, unsigned> &ids;
+
+  SideTable(Module &M, const DenseMap<const Instruction *, unsigned> &ids) : M(M), ids(ids) {}
+
+  // Interned source files and locations (by content: LLVM may keep several
+  // identical DILocations). A location's call site gets the smaller index.
+  struct Loc {
+    unsigned file, line, col;
+    std::string function;
+    int inlined_at;
+  };
+  StringMap<unsigned> file_index;
+  std::vector<std::pair<std::string, std::string>> files; // directory, name
+  StringMap<int> loc_index;
+  std::vector<Loc> locs;
+
+  int intern(const DILocation *dl) {
+    if (!dl || dl->getLine() == 0)
+      return -1;
+    int inlined_at = intern(dl->getInlinedAt());
+    std::string path = (dl->getDirectory() + "/" + dl->getFilename()).str();
+    auto [fit, new_file] = file_index.try_emplace(path, files.size());
+    if (new_file)
+      files.push_back({dl->getDirectory().str(), dl->getFilename().str()});
+    const DISubprogram *sp = dl->getScope()->getSubprogram();
+    Loc loc{fit->second, dl->getLine(), dl->getColumn(), sp ? sp->getName().str() : "", inlined_at};
+    std::string key = std::to_string(loc.file) + ":" + std::to_string(loc.line) + ":" + std::to_string(loc.col) +
+                      ":" + loc.function + ":" + std::to_string(loc.inlined_at);
+    auto [lit, new_loc] = loc_index.try_emplace(key, int(locs.size()));
+    if (new_loc)
+      locs.push_back(loc);
+    return lit->second;
+  }
+
+  void write(raw_ostream &os) {
+    json::OStream j(os);
+    j.object([&] {
+      j.attribute("version", 1);
+      j.attribute("module", M.getModuleIdentifier());
+      j.attribute("source_filename", M.getSourceFileName());
+      j.attribute("triple", M.getTargetTriple().str());
+      j.attribute("datalayout", M.getDataLayoutStr());
+
+      std::vector<const Function *> functions;
+      for (const Function &F : M)
+        if (!F.isDeclaration())
+          functions.push_back(&F);
+
+      j.attributeArray("functions", [&] {
+        for (const Function *F : functions) {
+          std::string text;
+          raw_string_ostream fs(text);
+          F->print(fs);
+          ModuleSlotTracker mst(&M);
+          mst.incorporateFunction(*F);
+          j.object([&] {
+            j.attribute("name", F->getName());
+            j.attribute("demangled", demangle(F->getName()));
+            j.attribute("local", F->hasLocalLinkage());
+            j.attribute("section", F->getSection());
+            j.attribute("cpu", F->getFnAttribute("target-cpu").getValueAsString());
+            j.attribute("features", F->getFnAttribute("target-features").getValueAsString());
+            // The "define ... {" line: the first line that isn't a comment.
+            StringRef rest = text, header;
+            while (!rest.empty() && (header.empty() || header.starts_with(";")))
+              std::tie(header, rest) = rest.split('\n');
+            j.attribute("header", strip_metadata(header));
+            j.attributeArray("blocks", [&] {
+              for (const BasicBlock &BB : *F)
+                j.value(BB.hasName() ? BB.getName().str() : std::to_string(mst.getLocalSlot(&BB)));
+            });
+          });
+        }
+      });
+
+      j.attributeArray("insts", [&] {
+        for (size_t f = 0; f < functions.size(); ++f) {
+          ModuleSlotTracker mst(&M);
+          mst.incorporateFunction(*functions[f]);
+          unsigned block = 0;
+          for (const BasicBlock &BB : *functions[f]) {
+            for (const Instruction &I : BB) {
+              std::string text;
+              raw_string_ostream ts(text);
+              I.print(ts, mst);
+              j.object([&] {
+                j.attribute("id", ids.lookup(&I));
+                j.attribute("function", f);
+                j.attribute("block", block);
+                j.attribute("opcode", I.getOpcodeName());
+                j.attribute("text", strip_metadata(StringRef(text).trim()));
+                j.attributeArray("operands", [&] {
+                  for (const Value *op : I.operands())
+                    if (auto *opi = dyn_cast<Instruction>(op))
+                      j.value(ids.lookup(opi));
+                });
+                j.attribute("loc", intern(I.getDebugLoc().get()));
+              });
+            }
+            ++block;
+          }
+        }
+      });
+
+      j.attributeArray("locs", [&] {
+        for (const Loc &l : locs)
+          j.object([&] {
+            j.attribute("file", l.file);
+            j.attribute("line", l.line);
+            j.attribute("col", l.col);
+            j.attribute("function", l.function);
+            j.attribute("inlined_at", l.inlined_at);
+          });
+      });
+      j.attributeArray("files", [&] {
+        for (const auto &f : files)
+          j.object([&] {
+            j.attribute("dir", f.first);
+            j.attribute("name", f.second);
+          });
+      });
+    });
+    os << '\n';
+  }
+};
+
+// Replaces all debug info with line-table-only info whose lines are the IDs.
+// Each function gets a subprogram at line 0 (scope line 0 too), so code
+// without an IR instruction, such as the prologue, gets line 0, not the
+// first instruction's ID.
+void stamp(Module &M, const DenseMap<const Instruction *, unsigned> &ids) {
+  StripDebugInfo(M);
+  DIBuilder dib(M);
+  DIFile *file = dib.createFile("isadiff-ids", "");
+  dib.createCompileUnit(DISourceLanguageName(dwarf::DW_LANG_C), file, "isadiff", /*isOptimized=*/true, "", 0, "",
+                        DICompileUnit::LineTablesOnly);
+  DISubroutineType *type = dib.createSubroutineType(dib.getOrCreateTypeArray({}));
+  for (Function &F : M) {
+    if (F.isDeclaration())
+      continue;
+    DISubprogram *sp = dib.createFunction(file, F.getName(), F.getName(), file, 0, type, 0, DINode::FlagZero,
+                                          DISubprogram::SPFlagDefinition | DISubprogram::SPFlagOptimized);
+    F.setSubprogram(sp);
+    for (Instruction &I : instructions(F))
+      I.setDebugLoc(DILocation::get(M.getContext(), ids.lookup(&I), 0, sp));
+  }
+  dib.finalize();
+  if (!M.getModuleFlag("Debug Info Version"))
+    M.addModuleFlag(Module::Warning, "Debug Info Version", DEBUG_METADATA_VERSION);
+  if (!M.getModuleFlag("Dwarf Version"))
+    M.addModuleFlag(Module::Max, "Dwarf Version", 5);
+}
 
 struct StampPass : PassInfoMixin<StampPass> {
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
-    unsigned Functions = 0;
+    DenseMap<const Instruction *, unsigned> ids;
+    unsigned next = 1;
     for (Function &F : M)
-      if (!F.isDeclaration())
-        ++Functions;
-    errs() << "isadiff: " << M.getModuleIdentifier() << ": " << Functions
-           << " functions\n";
-    return PreservedAnalyses::all();
+      for (Instruction &I : instructions(F))
+        ids[&I] = next++;
+
+    std::string path = SideTablePath;
+    if (const char *env = std::getenv("ISADIFF_SIDETABLE"))
+      path = env;
+    if (!path.empty()) {
+      std::error_code ec;
+      raw_fd_ostream os(path, ec);
+      if (ec)
+        report_fatal_error(Twine("isadiff: cannot write side table ") + path + ": " + ec.message());
+      SideTable table(M, ids);
+      table.write(os);
+    }
+    stamp(M, ids);
+    return PreservedAnalyses::none();
   }
 };
 
@@ -28,11 +257,9 @@ struct StampPass : PassInfoMixin<StampPass> {
 extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
   return {LLVM_PLUGIN_API_VERSION, "isadiff", "0.0.1", [](PassBuilder &PB) {
             PB.registerOptimizerLastEPCallback(
-                [](ModulePassManager &MPM, OptimizationLevel,
-                   ThinOrFullLTOPhase) { MPM.addPass(StampPass()); });
+                [](ModulePassManager &MPM, OptimizationLevel, ThinOrFullLTOPhase) { MPM.addPass(StampPass()); });
             PB.registerPipelineParsingCallback(
-                [](StringRef Name, ModulePassManager &MPM,
-                   ArrayRef<PassBuilder::PipelineElement>) {
+                [](StringRef Name, ModulePassManager &MPM, ArrayRef<PassBuilder::PipelineElement>) {
                   if (Name != "isadiff-stamp")
                     return false;
                   MPM.addPass(StampPass());
