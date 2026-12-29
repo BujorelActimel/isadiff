@@ -43,6 +43,18 @@ std::string load_config(const std::string &path, Config &out);
 // failed units' command lines and compiler errors.
 std::string run_build(const Config &config, Build &out);
 
+// A program to run, with its output going to `log`; `what` names it in errors.
+struct Job {
+  std::vector<std::string> command;
+  std::string log;
+  std::vector<std::string> env; // added to the current environment
+  std::string what;
+};
+
+// Runs all jobs in parallel (one per core). Returns "" if all succeeded, else
+// each failed job's command line and output, in job order.
+std::string run_jobs(const std::vector<Job> &jobs);
+
 // Runs a program with stdout and stderr redirected to `log`. `env` entries
 // ("NAME=value") are added to the current environment. Returns the exit code
 // (-1 if it could not run).

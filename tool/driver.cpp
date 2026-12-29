@@ -9,7 +9,6 @@
 #include "llvm/Support/ThreadPool.h"
 #include "llvm/Support/raw_ostream.h"
 
-#include <mutex>
 
 extern char **environ;
 
@@ -158,23 +157,32 @@ std::string run_build(const Config &c, Build &b) {
     }
   }
 
-  std::mutex m;
-  std::string errors;
-  llvm::DefaultThreadPool pool;
+  std::vector<Job> jobs;
   for (const Unit &u : b.units)
-    pool.async([&, u] {
-      int rc = run(u.command, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable});
+    jobs.push_back({u.command, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable},
+                    c.sources[u.source] + " for target " + c.targets[u.target].name});
+  return run_jobs(jobs);
+}
+
+std::string run_jobs(const std::vector<Job> &jobs) {
+  std::vector<std::string> errors(jobs.size());
+  llvm::DefaultThreadPool pool;
+  for (size_t i = 0; i < jobs.size(); ++i)
+    pool.async([&, i] {
+      const Job &j = jobs[i];
+      int rc = run(j.command, j.log, j.env);
       if (rc == 0)
         return;
       std::string cmd;
-      for (const std::string &a : u.command)
+      for (const std::string &a : j.command)
         cmd += (cmd.empty() ? "" : " ") + a;
-      std::lock_guard<std::mutex> lock(m);
-      errors += "error: " + c.sources[u.source] + " for target " + c.targets[u.target].name + " failed (exit " +
-                std::to_string(rc) + ")\n  " + cmd + "\n" + slurp(u.log);
+      errors[i] = "error: " + j.what + " failed (exit " + std::to_string(rc) + ")\n  " + cmd + "\n" + slurp(j.log);
     });
   pool.wait();
-  return errors;
+  std::string all; // in job order, so the output doesn't depend on timing
+  for (const std::string &e : errors)
+    all += e;
+  return all;
 }
 
 } // namespace isadiff
