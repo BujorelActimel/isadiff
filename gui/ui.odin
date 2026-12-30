@@ -280,13 +280,26 @@ summary_body :: proc(st: ^State) {
 			if n > 0 do append(&items, Item{REASON_COLOUR[reason], string(REASON_TAG[reason])})
 		}
 		append(&items, Item{DATA_COLOUR, "data"})
-		widths := make([dynamic]i32, context.temp_allocator)
-		for it in items do append(&widths, 12, mu_text_width(nil, it.s) + 14)
-		mu.layout_row(ctx, widths[:], 16)
-		for it in items {
-			sq := mu.layout_next(ctx)
-			mu.draw_rect(ctx, {sq.x, sq.y + 3, 10, 10}, transmute(mu.Color)it.c)
-			mu.label(ctx, it.s)
+		// In rows that fit the window, each square with its label.
+		avail := mu.get_current_container(ctx).body.w - 20
+		for start := 0; start < len(items); {
+			widths := make([dynamic]i32, context.temp_allocator)
+			used: i32 = 0
+			end := start
+			for end < len(items) {
+				w := 12 + mu_text_width(nil, items[end].s) + 18
+				if end > start && (used + w > avail || end - start == 8) do break // microui: at most 16 widths a row
+				append(&widths, 12, w - 12)
+				used += w
+				end += 1
+			}
+			mu.layout_row(ctx, widths[:], i32(line_h))
+			for it in items[start:end] {
+				sq := mu.layout_next(ctx)
+				mu.draw_rect(ctx, {sq.x, sq.y + sq.h / 2 - 5, 10, 10}, transmute(mu.Color)it.c)
+				mu.label(ctx, it.s)
+			}
+			start = end
 		}
 	}
 	mu.layout_row(ctx, {170, 220, 150, -1}, 0)
