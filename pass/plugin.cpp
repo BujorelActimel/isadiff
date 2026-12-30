@@ -228,6 +228,66 @@ void stamp(Module &M, const DenseMap<const Instruction *, unsigned> &ids) {
     M.addModuleFlag(Module::Max, "Dwarf Version", 5);
 }
 
+// Same-IR mode: moves an optimized, stamped module to another target without
+// changing its instructions, so that IR ID N is the same instruction on every
+// target. Refuses what can't be moved (different pointer size or endianness,
+// target-specific intrinsics) and warns about ABI-sensitive IR.
+static cl::opt<std::string> RetargetTriple("isadiff-triple", cl::desc("isadiff-retarget: the new target triple"));
+static cl::opt<std::string> RetargetLayout("isadiff-datalayout", cl::desc("isadiff-retarget: the new data layout"));
+static cl::opt<std::string> RetargetCPU("isadiff-cpu", cl::desc("isadiff-retarget: target-cpu for every function"));
+static cl::opt<std::string> RetargetFeatures("isadiff-features", cl::desc("isadiff-retarget: target-features for every function"));
+static cl::opt<std::string> RetargetABI("isadiff-abi", cl::desc("isadiff-retarget: the target-abi module flag (empty: remove)"));
+
+struct RetargetPass : PassInfoMixin<RetargetPass> {
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    DataLayout from = M.getDataLayout(), to(RetargetLayout);
+    if (from.getPointerSizeInBits() != to.getPointerSizeInBits() || from.isLittleEndian() != to.isLittleEndian())
+      report_fatal_error("isadiff-retarget: pointer size or endianness differs; same-IR mode needs them equal");
+    Triple old_triple = M.getTargetTriple();
+    std::string prefix = ("llvm." + Triple::getArchTypePrefix(old_triple.getArch()) + ".").str();
+    for (Function &F : M) {
+      if (F.isIntrinsic() && F.getName().starts_with(prefix))
+        report_fatal_error(Twine("isadiff-retarget: target-specific intrinsic ") + F.getName() + " can't move");
+      for (Argument &A : F.args())
+        if (A.hasByValAttr() || A.hasStructRetAttr()) {
+          errs() << "isadiff-retarget: warning: " << F.getName() << " passes structs by value; ABI lowering may differ\n";
+          break;
+        }
+      // Declarations carry the old target's attributes too.
+      F.removeFnAttr("target-cpu");
+      F.removeFnAttr("target-features");
+      F.removeFnAttr("target-abi");
+      if (!F.isDeclaration()) {
+        for (Instruction &I : instructions(F))
+          if (isa<VAArgInst>(I)) {
+            errs() << "isadiff-retarget: warning: " << F.getName() << " uses va_arg; ABI lowering may differ\n";
+            break;
+          }
+        if (!RetargetCPU.empty())
+          F.addFnAttr("target-cpu", RetargetCPU);
+        if (!RetargetFeatures.empty())
+          F.addFnAttr("target-features", RetargetFeatures);
+      }
+    }
+    M.setTargetTriple(Triple(RetargetTriple));
+    M.setDataLayout(to);
+    // The target-abi module flag (RISC-V, ...) belongs to the old target.
+    if (NamedMDNode *flags = M.getModuleFlagsMetadata()) {
+      SmallVector<MDNode *> keep;
+      for (MDNode *flag : flags->operands())
+        if (!(flag->getNumOperands() > 1 && isa<MDString>(flag->getOperand(1)) &&
+              cast<MDString>(flag->getOperand(1))->getString() == "target-abi"))
+          keep.push_back(flag);
+      flags->clearOperands();
+      for (MDNode *flag : keep)
+        flags->addOperand(flag);
+    }
+    if (!RetargetABI.empty())
+      M.addModuleFlag(Module::Error, "target-abi", MDString::get(M.getContext(), RetargetABI));
+    return PreservedAnalyses::none();
+  }
+};
+
 struct StampPass : PassInfoMixin<StampPass> {
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
     DenseMap<const Instruction *, unsigned> ids;
@@ -260,9 +320,12 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
                 [](ModulePassManager &MPM, OptimizationLevel, ThinOrFullLTOPhase) { MPM.addPass(StampPass()); });
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM, ArrayRef<PassBuilder::PipelineElement>) {
-                  if (Name != "isadiff-stamp")
+                  if (Name == "isadiff-stamp")
+                    MPM.addPass(StampPass());
+                  else if (Name == "isadiff-retarget")
+                    MPM.addPass(RetargetPass());
+                  else
                     return false;
-                  MPM.addPass(StampPass());
                   return true;
                 });
           }};
