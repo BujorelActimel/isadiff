@@ -2,12 +2,15 @@
 # Writes one isadiff config per Embench benchmark used in the feasibility
 # study (Cortex-M33 and RV32 with Zba/Zbb/Zbs/Zcb/Zcmp, -Oz).
 #
-#   configs.sh <embench dir> "<extra include flags>" <out dir>
+#   configs.sh <embench dir> "<extra include flags>" <out dir> [all]
+# With "all": every benchmark in <embench dir>/src.
 set -eu
 embench=$1 flags=$2 out=$3
+benchmarks="crc32 md5sum nettle-sha256 picojpeg qrduino statemate"
+[ "${4:-}" = all ] && benchmarks=$(cd "$embench/src" && ls -d */ | tr -d / | tr "\n" " ")
 mkdir -p "$out"
 read -ra extra <<< "$flags"
-for b in crc32 md5sum nettle-sha256 picojpeg qrduino statemate; do
+for b in $benchmarks; do
   sources=()
   for s in "$embench/src/$b"/*.c; do sources+=("$s"); done
   jq -n --args '{

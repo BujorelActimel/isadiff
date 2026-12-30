@@ -8,8 +8,8 @@ isadiff=$1 embench=$2 flags=$3 work=$4 docs=$5
 here=$(cd "$(dirname "$0")" && pwd)
 [ -n "$embench" ] || { echo "set ISADIFF_EMBENCH_DIR (and ISADIFF_EMBENCH_FLAGS) to run the evaluation"; exit 1; }
 rm -rf "$work" && mkdir -p "$work"
-bash "$here/configs.sh" "$embench" "$flags" "$work"
-benches="crc32 md5sum nettle-sha256 picojpeg qrduino statemate"
+bash "$here/configs.sh" "$embench" "$flags" "$work" all
+benches=$(cd "$work" && for f in *.json; do printf "%s " "${f%.json}"; done)
 csv=$docs/evaluation.csv
 echo "benchmark,target,code_bytes,data_bytes,exact_pct,frame,spill,reload,copy,layout,const_pool,jump_table,outlined,padding,constant,dropped,unknown,unknown_pct_of_no_origin,structural_pct,location_pct,block_pct,target_only_pct,same_ir_overlap_pct,accounting,identity" > "$csv"
 
@@ -48,7 +48,9 @@ done
 for b in $benches; do
   report=$("$isadiff" report "$work/$b/result.isadiff")
   for t in m33 rv32; do
-    to=$(grep "^  $t " <<< "$report" | sed -E 's/.*target-only [0-9]+\/[0-9]+ \(([0-9.]+)%\).*/\1/')
+    line=$(grep "^  $t " <<< "$report")
+    to=0
+    grep -q target-only <<< "$line" && to=$(sed -E 's/.*target-only [0-9]+ insts [0-9]+ B \(([0-9.]+)%\).*/\1/' <<< "$line")
     awk -F, -v OFS=, -v b="\"$b\"" -v t="\"$t\"" -v to="$to" '$1 == b && $2 == t { $22 = to } { print }' "$csv" > "$csv.tmp" && mv "$csv.tmp" "$csv"
   done
 done
@@ -57,7 +59,7 @@ md=$docs/evaluation.md
 {
   echo "# Evaluation"
   echo
-  echo "isadiff on six [Embench IoT](https://github.com/embench/embench-iot) benchmarks at \`-Oz\`: Cortex-M33 (\`thumbv8m.main-none-eabi\`, soft float) and RV32IMAC + Zba/Zbb/Zbs/Zcb/Zcmp (\`ilp32\`), one object per source file, LLVM $("$isadiff" --version | sed 's/.*LLVM \(.*\))/\1/'). Regenerate with \`cmake --build build --target eval\` (needs \`ISADIFF_EMBENCH_DIR\` and \`ISADIFF_EMBENCH_FLAGS\`). The numbers are also in \`evaluation.csv\`."
+  echo "isadiff on all $(wc -w <<< "$benches" | tr -d " ") [Embench IoT](https://github.com/embench/embench-iot) benchmarks at \`-Oz\`: Cortex-M33 (\`thumbv8m.main-none-eabi\`, soft float) and RV32IMAC + Zba/Zbb/Zbs/Zcb/Zcmp (\`ilp32\`), one object per source file, LLVM $("$isadiff" --version | sed 's/.*LLVM \(.*\))/\1/'). Regenerate with \`cmake --build build --target eval\` (needs \`ISADIFF_EMBENCH_DIR\` and \`ISADIFF_EMBENCH_FLAGS\`). The numbers are also in \`evaluation.csv\`."
   echo
   echo "## Where the bytes go"
   echo
