@@ -28,7 +28,7 @@ reject() {
 }
 
 # Close the m33 machine code pane with its x, then reopen it from its chip.
-run close shift_fold "wait 3" "click 925 11" "wait 2" "dump" "click 1150 988" "wait 2" "dump" "quit" > /dev/null
+run close shift_fold "wait 3" "close m33 machine code" "wait 2" "dump" "chip m33 machine code" "wait 2" "dump" "quit" > /dev/null
 expect close "pane: m33 machine code .* \(closed\)"
 [ "$(grep -c '(closed)' "$work/close.out")" = 1 ] || { echo "FAIL: close: closed once, then reopened"; fail=1; }
 
@@ -42,7 +42,7 @@ expect keys "^selected group: "
 [ "$(grep -c '^selected group' "$work/keys.out")" = 1 ] || { echo "FAIL: keys: Escape did not clear the selection"; fail=1; }
 
 # The "inlined x2" tag of square's body cycles through its two inline sites.
-run inline inline_call "wait 3" "click 285 85" "wait 1" "dump" "click 285 85" "wait 1" "dump" "quit" > /dev/null
+run inline inline_call "wait 3" "line source | return x * x | tag" "wait 1" "dump" "line source | return x * x | tag" "wait 1" "dump" "quit" > /dev/null
 expect inline "selected: .*IR.*%mul\.i = "
 expect inline "selected: .*IR.*%mul\.i2 = "
 
@@ -61,6 +61,11 @@ steps=()
 for i in $(seq 20); do steps+=("key ]" "move 400 $((100 + i * 10))"); done
 run all add "wait 3" "${steps[@]}" "dump" "quit" > /dev/null
 expect all "^function: OUTLINED_FUNCTION_0$"
+
+# Jumps in the machine code: loop_iv's loop on both targets (#45).
+run jumps loop_iv "wait 3" "dump" "quit" > /dev/null
+expect jumps "^jumps: m33 machine code .*: 1$"
+expect jumps "^jumps: rv32 machine code .*: 2$"
 
 [ $fail -eq 0 ] && echo ok
 exit $fail

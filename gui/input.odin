@@ -3,6 +3,7 @@
 //
 // Script commands, one per frame: move x y | click x y | down x y | up x y |
 // wheel d | key <name> | type <text> | wait <frames> | shot <file.png> | dump | quit
+// Clicks on named targets: close <pane> | chip <pane> | line <pane> | <text> [| tag]
 package main
 
 import "core:fmt"
@@ -65,6 +66,10 @@ Script :: struct {
 	screenshot: string, // taken at the end of this frame
 	quit:       bool,
 	dump:       bool, // print the state at the end of this frame
+	aim:        string, // a click on a named target: "close", "chip" or "line"
+	aim_pane:   string, // the pane (title prefix)
+	aim_text:   string, // the line (text substring)
+	aim_tag:    bool, // on the line's tag
 }
 
 load_script :: proc(path: string) -> (s: Script, ok: bool) {
@@ -126,6 +131,14 @@ script_input :: proc(s: ^Script) {
 		case "shot": s.screenshot = len(f) > 1 ? f[1] : "shot.png"
 		case "quit": s.quit = true
 		case "dump": s.dump = true
+		case "close", "chip", "line":
+			// close <pane> | chip <pane> | line <pane> | <text> [| tag]
+			parts := strings.split(strings.trim_space(s.lines[s.at - 1][len(f[0]):]), "|", context.temp_allocator)
+			s.aim, s.aim_pane = f[0], strings.trim_space(parts[0])
+			s.aim_text = len(parts) > 1 ? strings.trim_space(parts[1]) : ""
+			s.aim_tag = len(parts) > 2 && strings.trim_space(parts[2]) == "tag"
+			inp.pressed = true
+			s.release = true
 		case: fmt.eprintf("script: unknown command %q\n", f[0])
 		}
 		inp.mouse = s.mouse

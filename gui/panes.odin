@@ -5,6 +5,7 @@ package main
 
 import "core:fmt"
 import "core:path/filepath"
+import "core:strconv"
 import "core:strings"
 import rl "vendor:raylib"
 import "format"
@@ -27,6 +28,9 @@ Line :: struct {
 	kind:   u8, // format.Ir_Kind / format.Mc_Kind (0 for source)
 	text_w, tag_w: f32, // measured once
 	refs:   []u32, // in a shared IR pane: the line on each target (format.NONE: none)
+	jump:   int, // machine code: 1 + the line a branch goes to; 0: none
+	lane:   int, // the jump arrow's lane
+	target: bool, // some branch goes here
 }
 
 Pane_Key :: struct {
@@ -48,6 +52,7 @@ Pane :: struct {
 	scroll:   f32, // first visible line, fractional
 	gutter_w: f32,
 	tag_w:    f32,
+	lanes:    int, // jump arrow lanes left of the gutter (machine panes)
 }
 
 // Dark theme.
@@ -191,6 +196,7 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 			}
 			append(&mc.lines, line)
 		}
+		find_jumps(r, &mc)
 		if len(mc.lines) == 0 do append(&mc.lines, placeholder(fmt.tprintf("(no code for this function on %s)", name)))
 		append(&panes, mc)
 	}
@@ -205,6 +211,7 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 			if l.tag != nil do l.tag_w = measure(l.tag)
 		}
 		p.gutter_w = max(p.gutter_w, measure(p.columns[0])) + 14
+		p.gutter_w += JUMP_LANE * f32(p.lanes) + (p.lanes > 0 ? 6 : 0) // room for the jump arrows
 		if p.tag_w > 0 do p.tag_w += 12
 	}
 	return panes
@@ -300,7 +307,15 @@ line_y :: proc(p: ^Pane, i: int) -> f32 {
 }
 
 // The rectangle of a line's tag (right-aligned).
+// A tag shrinks to a coloured mark when the text would not fit beside it
+// (the status bar and the details still say what it is).
+tag_compact :: proc(p: ^Pane, l: Line) -> bool {
+	full := p.w - p.gutter_w - 12 - l.tag_w - 20
+	return full < min(l.text_w, 24 * measure("0"))
+}
+
 tag_rect :: proc(p: ^Pane, l: Line, y: f32) -> rl.Rectangle {
+	if tag_compact(p, l) do return {p.x + p.w - 10, y + 3, 6, LINE_H - 6}
 	w := l.tag_w + 10
 	return {p.x + p.w - w - 6, y + 1, w, LINE_H - 2}
 }
@@ -308,7 +323,7 @@ tag_rect :: proc(p: ^Pane, l: Line, y: f32) -> rl.Rectangle {
 // The width left for a line's text, so that it never runs under its tag.
 text_room :: proc(p: ^Pane, l: Line) -> f32 {
 	room := p.w - p.gutter_w - 12
-	if l.tag != nil do room -= l.tag_w + 20
+	if l.tag != nil do room -= tag_compact(p, l) ? 12 : l.tag_w + 20
 	return room
 }
 
@@ -350,6 +365,7 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 			rl.DrawRectangleRec({p.x, y, 4, LINE_H}, group_colour(r, l.group, 255))
 		}
 		if st.selected_pane == p && st.selected_line == i do rl.DrawRectangleLinesEx(band, 1, {235, 235, 240, 220})
+		if l.target do rl.DrawLineEx({p.x + 6 + JUMP_LANE * f32(p.lanes), y + 0.5}, {p.x + p.w, y + 0.5}, 1, {90, 95, 108, 255}) // a branch target starts here
 		if l.gutter != nil do draw_text(l.gutter, {p.x + 6 + p.gutter_w - 8 - measure(l.gutter), y + 1}, DIM)
 		// The text, clipped before the tag.
 		// The text, clipped at a whole character before the tag; ".." marks the cut.
@@ -370,10 +386,15 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 		}
 		if l.tag != nil {
 			t := tag_rect(p, l, y)
-			rl.DrawRectangleRounded(t, 0.4, 4, {l.tag_colour.r, l.tag_colour.g, l.tag_colour.b, 40})
-			draw_text(l.tag, {t.x + 5, y + 1}, l.tag_colour)
+			if tag_compact(p, l) {
+				rl.DrawRectangleRounded(t, 0.5, 4, l.tag_colour)
+			} else {
+				rl.DrawRectangleRounded(t, 0.4, 4, {l.tag_colour.r, l.tag_colour.g, l.tag_colour.b, 40})
+				draw_text(l.tag, {t.x + 5, y + 1}, l.tag_colour)
+			}
 		}
 	}
+	draw_jumps(st, p, bottom)
 	rl.DrawLineEx({p.x + p.w - 0.5, 0}, {p.x + p.w - 0.5, bottom}, 1, RULE)
 }
 
@@ -510,4 +531,71 @@ ir_tag :: proc(r: ^format.Result, line: ^Line, refs: []u32) {
 // The close button in a pane's header.
 close_rect :: proc(p: ^Pane) -> rl.Rectangle {
 	return {p.x + p.w - 22, 3, 18, 16}
+}
+
+JUMP_LANE :: 6 // width of one jump arrow lane
+MAX_LANES :: 6
+
+// Branches inside the function: the line each goes to (from the address at
+// the end of its text), and a lane per arrow so that arrows overlap little.
+find_jumps :: proc(r: ^format.Result, p: ^Pane) {
+	at := make(map[u64]int, context.temp_allocator)
+	for l, i in p.lines do if l.ref != format.NONE do at[r.mc_lines[l.ref].addr] = i
+	Span :: struct {lo, hi: int}
+	busy := make([dynamic][dynamic]Span, context.temp_allocator)
+	for &l, i in p.lines {
+		if l.ref == format.NONE || r.mc_lines[l.ref].class != .Branch do continue
+		text := format.str(r, r.mc_lines[l.ref].text)
+		k := strings.last_index(text, "0x")
+		if k < 0 do continue
+		addr, ok := strconv.parse_u64_of_base(text[k + 2:], 16)
+		if !ok do continue
+		j, found := at[addr]
+		if !found || j == i do continue
+		l.jump = j + 1
+		p.lines[j].target = true
+		// The innermost free lane over the arrow's span.
+		s := Span{min(i, j), max(i, j)}
+		lane := 0
+		lanes: for ; lane < MAX_LANES - 1; lane += 1 {
+			if lane >= len(busy) do break
+			for b in busy[lane] do if b.lo <= s.hi && s.lo <= b.hi do continue lanes
+			break
+		}
+		for len(busy) <= lane do append(&busy, make([dynamic]Span, context.temp_allocator))
+		append(&busy[lane], s)
+		l.lane = lane
+		p.lanes = max(p.lanes, lane + 1)
+	}
+}
+
+// Jump arrows left of the addresses: faint, bright for the branch under the
+// mouse or selected.
+draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
+	if p.lanes == 0 do return
+	first := int(p.scroll)
+	last := first + int((bottom - HEADER_H) / LINE_H)
+	right := p.x + 6 + JUMP_LANE * f32(p.lanes)
+	for l, i in p.lines {
+		if l.jump == 0 do continue
+		j := l.jump - 1
+		if max(i, j) < first || min(i, j) > last do continue
+		hot := (st.hover_pane == p && st.hover_line == i) || (st.selected_pane == p && st.selected_line == i)
+		c := hot ? rl.Color{235, 235, 240, 255} : rl.Color{130, 136, 150, 150}
+		x := right - JUMP_LANE * f32(l.lane + 1)
+		y1 := clamp(line_y(p, i) + LINE_H / 2, HEADER_H, bottom)
+		y2 := clamp(line_y(p, j) + LINE_H / 2, HEADER_H, bottom)
+		w: f32 = hot ? 2 : 1
+		if line_y(p, i) >= HEADER_H && line_y(p, i) < bottom do rl.DrawLineEx({x, y1}, {right, y1}, w, c)
+		rl.DrawLineEx({x, y1}, {x, y2}, w, c)
+		if line_y(p, j) >= HEADER_H && line_y(p, j) < bottom {
+			rl.DrawLineEx({x, y2}, {right, y2}, w, c)
+			rl.DrawTriangle({right + 4, y2}, {right - 1, y2 - 4}, {right - 1, y2 + 4}, c) // counter-clockwise
+		}
+		if hot {
+			// Its target line, outlined.
+			ty := line_y(p, j)
+			if ty >= HEADER_H && ty < bottom do rl.DrawRectangleLinesEx({p.x + 1, ty, p.w - 2, LINE_H}, 1, c)
+		}
+	}
 }

@@ -13,6 +13,7 @@ import "core:fmt"
 import vmem "core:mem/virtual"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:time"
 import mu "vendor:microui"
 import rl "vendor:raylib"
@@ -38,6 +39,8 @@ State :: struct {
 	selected_line:    int,
 	selected_group:   u32,
 	hover_group:      u32,
+	hover_pane:       ^Pane, // the line under the mouse
+	hover_line:       int,
 	show_picker:      bool,
 	show_inspector:   bool,
 	show_summary:     bool,
@@ -79,11 +82,12 @@ go_to_function :: proc(st: ^State, f: u32) {
 		resize(&st.fracs, len(st.panes))
 		// Source and machine panes a little narrower than the IR panes (long lines).
 		total: f32 = 0
-		for p, i in st.panes {st.fracs[i] = p.kind == .IR ? 1.2 : p.kind == .Source ? 1.0 : 0.85; total += st.fracs[i]}
+		for p, i in st.panes {st.fracs[i] = p.kind == .IR ? 1.1 : p.kind == .Source ? 0.8 : 1.0; total += st.fracs[i]}
 		for &w in st.fracs do w /= total
 	}
 	st.anchor = 0
 	st.selected_pane, st.selected_line, st.selected_group, st.hover_group = nil, -1, format.NONE, format.NONE
+	st.hover_pane, st.hover_line = nil, -1
 }
 
 // Selects the line showing an IR or machine line (going to its function),
@@ -270,16 +274,17 @@ main :: proc() {
 		side := st.show_picker || st.show_inspector ? f32(SIDE_W) : 0
 		panes_w := w - side
 		vis, sum := layout(st, panes_w)
+		if scripted do resolve_script_click(st, &script, panes_w, h)
 
 		mouse := inp.mouse
 		over_ui := st.mu.hover_root != nil || mouse.x >= panes_w
 		mu_input(&st.mu)
 
-		st.hover_group = format.NONE
+		st.hover_group, st.hover_pane, st.hover_line = format.NONE, nil, -1
 		if !over_ui {
 			for p, i in st.panes do if mouse.x >= p.x && mouse.x < p.x + p.w do st.anchor = i
 			p := &st.panes[st.anchor]
-			if i := line_at(p, mouse.y); i >= 0 do st.hover_group = p.lines[i].group
+			if i := line_at(p, mouse.y); i >= 0 {st.hover_group = p.lines[i].group; st.hover_pane, st.hover_line = p, i}
 			// Pane borders: drag to resize.
 			// (st.dragging: index in vis of the pane right of the border, 0: none)
 			if inp.pressed do for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do st.dragging = k
@@ -366,14 +371,13 @@ main :: proc() {
 		if status == "" do status = st.result.meta.mode == .Same_IR ? fmt.tprintf("same-IR mode: one IR lowered by every back end.   %s", HELP) : HELP
 		// Closed panes: a chip each at the right of the status bar; a click brings it back.
 		chip_x := panes_w - 6
-		for &p in st.panes do if p.hidden {
-			label := fmt.ctprintf("+ %s", p.title)
-			rect := rl.Rectangle{chip_x - measure(label) - 14, h - FOOTER_H + 3, measure(label) + 12, FOOTER_H - 6}
-			chip_x = rect.x - 6
-			hot := rl.CheckCollisionPointRec(mouse, rect)
-			rl.DrawRectangleRounded(rect, 0.4, 4, hot ? rl.Color{70, 75, 88, 255} : rl.Color{52, 56, 66, 255})
-			draw_text(label, {rect.x + 6, rect.y + 1}, TEXT)
-			if hot && inp.pressed do show_pane(st, &p)
+		for c in chips(st, panes_w, h) {
+			p := &st.panes[c.pane]
+			hot := rl.CheckCollisionPointRec(mouse, c.rect)
+			rl.DrawRectangleRounded(c.rect, 0.4, 4, hot ? rl.Color{70, 75, 88, 255} : rl.Color{52, 56, 66, 255})
+			draw_text(c.label, {c.rect.x + 6, c.rect.y + 1}, TEXT)
+			if hot && inp.pressed do show_pane(st, p)
+			chip_x = c.rect.x - 6
 		}
 		rl.BeginScissorMode(0, i32(h - FOOTER_H), i32(chip_x - 10), i32(FOOTER_H))
 		draw_text(fmt.ctprintf("%s", status), {10, h - FOOTER_H + 4}, status == HELP ? DIM : TEXT)
@@ -464,6 +468,11 @@ dump_state :: proc(st: ^State) {
 		fmt.printf("selected: %s: %s\n", st.selected_pane.title, st.selected_pane.lines[st.selected_line].text)
 	}
 	if st.selected_group != format.NONE do fmt.printf("selected group: %d\n", st.selected_group)
+	for p in st.panes {
+		n := 0
+		for l in p.lines do if l.jump != 0 do n += 1
+		if n > 0 do fmt.printf("jumps: %s: %d\n", p.title, n)
+	}
 	fmt.printf("windows:%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "")
 }
 
@@ -476,4 +485,48 @@ layout :: proc(st: ^State, panes_w: f32) -> (vis: []int, sum: f32) {
 	for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
 	if st.anchor >= len(st.panes) || st.panes[st.anchor].hidden do st.anchor = vis[0]
 	return
+}
+
+Chip :: struct {
+	rect:  rl.Rectangle,
+	label: cstring,
+	pane:  int,
+}
+
+// The chips of the closed panes, right to left at the end of the status bar.
+chips :: proc(st: ^State, panes_w, h: f32) -> []Chip {
+	out := make([dynamic]Chip, context.temp_allocator)
+	x := panes_w - 6
+	for p, i in st.panes do if p.hidden {
+		label := fmt.ctprintf("+ %s", p.title)
+		rect := rl.Rectangle{x - measure(label) - 14, h - FOOTER_H + 3, measure(label) + 12, FOOTER_H - 6}
+		x = rect.x - 6
+		append(&out, Chip{rect, label, i})
+	}
+	return out[:]
+}
+
+// Script clicks that name their target (close <pane>, chip <pane>, line <pane>
+// <text> [tag]): the position from the current layout.
+resolve_script_click :: proc(st: ^State, s: ^Script, panes_w, h: f32) {
+	if s.aim == "" do return
+	defer s.aim = ""
+	center :: proc(r: rl.Rectangle) -> rl.Vector2 {return {r.x + r.width / 2, r.y + r.height / 2}}
+	pane: ^Pane
+	for &p in st.panes do if strings.has_prefix(string(p.title), s.aim_pane) {pane = &p; break}
+	if pane == nil {fmt.eprintf("script: no pane %q\n", s.aim_pane); return}
+	switch s.aim {
+	case "close":
+		s.mouse = center(close_rect(pane))
+	case "chip":
+		for c in chips(st, panes_w, h) do if &st.panes[c.pane] == pane do s.mouse = center(c.rect)
+	case "line":
+		for l, i in pane.lines do if strings.contains(string(l.text), s.aim_text) {
+			pane.scroll = max(0, f32(i) - 3)
+			y := line_y(pane, i)
+			s.mouse = s.aim_tag ? center(tag_rect(pane, l, y)) : {pane.x + pane.gutter_w + 20, y + LINE_H / 2}
+			break
+		}
+	}
+	inp.mouse = s.mouse
 }
