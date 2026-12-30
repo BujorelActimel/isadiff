@@ -32,6 +32,7 @@ struct Unit {
 struct Build {
   Config config;
   std::string clang, plugin;
+  std::string out_dir;       // resolved output directory
   std::string clang_version; // first line of `clang --version`
   std::vector<Unit> units;    // target-major: all sources of target 0, then 1, ...
 };

@@ -124,6 +124,7 @@ std::string run_build(const Config &c, Build &b) {
     return "pass plugin not found: " + b.plugin;
 
   std::string out = resolve(c.dir, c.out_dir);
+  b.out_dir = out;
   std::string version_log = out + "/clang-version.txt";
   if (std::error_code ec = fs::create_directories(out))
     return "cannot create " + out + ": " + ec.message();
