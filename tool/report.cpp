@@ -171,9 +171,14 @@ std::string report_summary(const Result &r) {
 
   // One row: name, bytes per target, and (two targets or more) the last minus
   // the first, in bytes and percent.
+  // The name column: as wide as the longest name, 24 to 48 characters.
+  int width = 24;
+  for (const Function &fn : r.functions)
+    width = std::max(width, int(r.view(fn.demangled.len ? fn.demangled : fn.name).size()));
+  width = std::min(width, 48);
   auto row = [&](const std::string &name, const long long *b) {
-    std::string n = name.size() > 32 ? name.substr(0, 30) + ".." : name;
-    add(out, "%-32s", n.c_str());
+    std::string n = int(name.size()) > width ? name.substr(0, width - 2) + ".." : name;
+    add(out, "%-*s", width, n.c_str());
     for (size_t t = 0; t < nt; ++t)
       b[t] < 0 ? add(out, " %8s", "-") : add(out, " %8lld", b[t]);
     if (nt > 1) {
@@ -183,7 +188,7 @@ std::string report_summary(const Result &r) {
     }
     add(out, "\n");
   };
-  add(out, "\nbytes per function (code and data)\n%-32s", "function");
+  add(out, "\nbytes per function (code and data)\n%-*s", width, "function");
   for (const Target &t : r.targets)
     add(out, " %8s", view(r, t.name).c_str());
   if (nt > 1)

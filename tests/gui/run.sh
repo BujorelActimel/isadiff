@@ -61,7 +61,7 @@ expect brackets "^function: shift_fold$"
 steps=()
 for i in $(seq 20); do steps+=("key ]" "move 400 $((100 + i * 10))"); done
 run all add "wait 3" "${steps[@]}" "dump" "quit" > /dev/null
-expect all "^function: OUTLINED_FUNCTION_0$"
+expect all "^function: OUTLINED_FUNCTION_0 \\(rv32, outline\\)$"
 
 # Jumps in the machine code: loop_iv's loop on both targets (#45).
 run jumps loop_iv "wait 3" "dump" "quit" > /dev/null

@@ -112,7 +112,16 @@ struct Collector {
 
     for (const std::string &name : names) {
       FuncTarget ft;
-      ft.function = function(name);
+      // Outlined functions are numbered per target and module: the same name
+      // elsewhere is other code, so each stands alone (#64).
+      std::string fname = name;
+      if (llvm::StringRef(name).starts_with("OUTLINED_FUNCTION_")) {
+        fname += " (" + b.config.targets[target].name;
+        if (b.config.sources.size() > 1)
+          fname += ", " + llvm::sys::path::stem(b.config.sources[source]).str();
+        fname += ")";
+      }
+      ft.function = function(fname);
       if (auto d = ir_fn.find(name); d != ir_fn.end()) { // readable name, from the side table
         const std::string &dm = u.st.functions[d->second].demangled;
         if (!dm.empty() && dm != name && r.functions[ft.function].demangled.len == 0)

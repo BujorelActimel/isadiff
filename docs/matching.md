@@ -11,7 +11,7 @@ Groups (what the GUI colours) are then built from both levels (`make_groups` in 
 
 For each source, every target is matched against the first target in the config (the reference); more targets connect through it.
 
-1. **Functions** pair by name. A function on one target only (inlined everywhere on the other, outlined) has no partner; its instructions can still match through inlined copies elsewhere only if they share source locations within a paired function.
+1. **Functions** pair by name. A function on one target only (inlined everywhere on the other, outlined) has no partner; its instructions can still match through inlined copies elsewhere only if they share source locations within a paired function. Machine-outlined functions never pair: the outliner numbers `OUTLINED_FUNCTION_N` per target and module, so the same name is unrelated code; each is named with its target (and module), e.g. `OUTLINED_FUNCTION_0 (m33, outline)`.
 2. **Location groups.** Inside a function pair, instructions are grouped by their original source location: file, line, column, and the whole inlined-at chain. Instructions without a source location are grouped by the name of their block (IR names are kept with `-fno-discard-value-names`, and block names such as `for.body` usually agree across targets).
 3. **Alignment.** Within a group, the two sequences (in IR order) are aligned with a weighted, order-preserving alignment (Needleman–Wunsch with free gaps). Only instructions with the same opcode can align; the score adds 3 for the opcode, 2 for the same `icmp`/`fcmp` predicate or callee, 2 for the same value name (1 if equal after dropping a numeric suffix: `%add5` vs `%add7`), and 1 for the same type.
    - aligned pairs inside a location group: confidence **structural**;

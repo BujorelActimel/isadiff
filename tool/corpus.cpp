@@ -69,14 +69,14 @@ std::string join(const std::vector<std::string> &v) {
 
 // Evaluates one check on one target. Returns "" if it holds, else why not.
 std::string evaluate(const Result &r, const Check &c, u32 target) {
-  u32 fn = NONE;
-  for (u32 f = 0; f < r.functions.size(); ++f)
-    if (r.view(r.functions[f].name) == c.function)
-      fn = f;
+  // The function on this target: by name, or an outlined function by its
+  // name without the " (target, module)" that keeps it apart (#64).
   const FuncTarget *ft = nullptr;
-  for (const FuncTarget &x : r.func_targets)
-    if (x.function == fn && x.target == target)
+  for (const FuncTarget &x : r.func_targets) {
+    llvm::StringRef name = r.view(r.functions[x.function].name);
+    if (x.target == target && (name == c.function || (name.starts_with(c.function + " (") && name.starts_with("OUTLINED_FUNCTION_"))))
       ft = &x;
+  }
   if (!ft)
     return "no function " + c.function;
 
