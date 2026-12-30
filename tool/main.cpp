@@ -2,6 +2,7 @@
 //
 //   isadiff --version
 //   isadiff build <config.json> [--out <dir>] [--strict]
+//   isadiff show <config.json> [--out <dir>] [--function <name>]   (build, then open the GUI)
 //   isadiff check --identity <config.json> [--out <dir>]
 //   isadiff check --accounting <config.json> [--out <dir>]
 //   isadiff report <result.isadiff> [--function <name>]
@@ -14,7 +15,10 @@
 #include "driver.h"
 
 #include "llvm/Config/llvm-config.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <string>
@@ -25,6 +29,7 @@ using namespace isadiff;
 static int usage() {
   llvm::errs() << "usage: isadiff --version\n"
                   "       isadiff build <config.json> [--out <dir>] [--strict]\n"
+                  "       isadiff show <config.json> [--out <dir>] [--function <name>]\n"
                   "       isadiff check --identity <config.json> [--out <dir>]\n"
                   "       isadiff check --accounting <config.json> [--out <dir>]\n"
                   "       isadiff report <result.isadiff> [--function <name>]\n"
@@ -34,6 +39,18 @@ static int usage() {
 
 static void print_error(const std::string &err) {
   llvm::errs() << err << (err.empty() || err.back() == '\n' ? "" : "\n");
+}
+
+// isadiff-gui next to this executable, else on PATH; "" if neither.
+static std::string find_gui(const char *argv0) {
+  std::string self = llvm::sys::fs::getMainExecutable(argv0, (void *)&find_gui);
+  llvm::SmallString<256> next(llvm::sys::path::parent_path(self));
+  llvm::sys::path::append(next, "isadiff-gui");
+  if (llvm::sys::fs::can_execute(next))
+    return std::string(next);
+  if (auto p = llvm::sys::findProgramByName("isadiff-gui"))
+    return *p;
+  return "";
 }
 
 struct Options {
@@ -48,8 +65,12 @@ static int build(const std::vector<std::string> &args, Build &b, Options &opt) {
   Config config;
   std::string err = load_config(args[0], config);
   for (size_t i = 1; err.empty() && i < args.size(); ++i) {
-    if (args[i] == "--out" && i + 1 < args.size())
-      config.out_dir = args[++i];
+    if (args[i] == "--out" && i + 1 < args.size()) {
+      // Relative to where the command runs (out_dir in the config is relative to the config).
+      llvm::SmallString<256> out(args[++i]);
+      llvm::sys::fs::make_absolute(out);
+      config.out_dir = std::string(out);
+    }
     else if (args[i] == "--strict")
       opt.strict = true;
     else
@@ -74,8 +95,16 @@ int main(int argc, char **argv) {
     return usage();
   Build b;
   Options opt;
-  if (args[0] == "build") {
-    if (int rc = build({args.begin() + 1, args.end()}, b, opt))
+  if (args[0] == "build" || args[0] == "show") {
+    // show: build, then open the GUI on the result (--function goes to the GUI).
+    std::vector<std::string> rest, gui_args;
+    for (size_t i = 1; i < args.size(); ++i) {
+      if (args[0] == "show" && args[i] == "--function" && i + 1 < args.size())
+        gui_args = {"--function", args[++i]};
+      else
+        rest.push_back(args[i]);
+    }
+    if (int rc = build(rest, b, opt))
       return rc;
     llvm::outs() << "compiled " << b.config.sources.size() << " source(s) for " << b.config.targets.size()
                  << " target(s) with " << b.clang_version << "\n";
@@ -101,7 +130,22 @@ int main(int argc, char **argv) {
       return 1;
     }
     llvm::outs() << "wrote " << render << " and " << inspect << "\n";
-    return 0;
+    std::string gui = find_gui(argv[0]);
+    if (args[0] == "build") {
+      llvm::outs() << "look at it: " << (gui.empty() ? "isadiff-gui" : gui) << " " << render << "\n";
+      return 0;
+    }
+    if (gui.empty()) {
+      print_error("error: isadiff-gui not found next to isadiff or on PATH (cmake --build build --target gui)");
+      return 1;
+    }
+    std::vector<llvm::StringRef> argv_gui = {gui, render};
+    argv_gui.insert(argv_gui.end(), gui_args.begin(), gui_args.end());
+    std::string msg;
+    int rc = llvm::sys::ExecuteAndWait(gui, argv_gui, std::nullopt, {}, 0, 0, &msg);
+    if (rc < 0)
+      print_error("error: cannot run " + gui + ": " + msg);
+    return rc;
   }
   if (args[0] == "test" && args.size() >= 2) {
     // Known-answer corpus: <dir>/isadiff.json, with <stem>.expect.json per source.

@@ -4,8 +4,7 @@
 
 ```sh
 cmake --build build --target gui
-build/bin/isadiff build tests/corpus/isadiff.json --out "$PWD/build/corpus"
-build/bin/isadiff-gui build/corpus/result.isadiff --function shift_fold
+build/bin/isadiff show tests/corpus/isadiff.json --out build/corpus --function shift_fold
 ```
 
 Press `h` at any time for the legend and the keys.

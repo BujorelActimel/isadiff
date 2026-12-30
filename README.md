@@ -35,6 +35,7 @@ Describe the sources and targets in a config file (see `docs/config.md`), then:
 
 ```sh
 build/bin/isadiff build isadiff.json                     # compile, attribute, write the results
+build/bin/isadiff show isadiff.json --function f         # the same, then open the GUI on f
 build/bin/isadiff report build/isadiff/result.isadiff    # bytes per target and function
 build/bin/isadiff report build/isadiff/result.isadiff --function f   # f on every target, instruction by instruction
 build/bin/isadiff check --identity isadiff.json          # the plugin must not change code
