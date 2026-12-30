@@ -33,6 +33,8 @@ Lines without a colour are not part of any piece. In the machine code, those are
 
 ## Example 1: a shift folded into an Arm operand (`shift_fold`)
 
+![shift_fold: the IR shift is folded into the m33 eor.w; rv32 needs srli and xor](images/shift_fold.png)
+
 ```c
 unsigned shift_fold(unsigned a, unsigned b) { return a ^ (b >> 3); }
 ```
@@ -48,6 +50,8 @@ ret i32 %xor
 The m33 does both operations in one instruction, `eor.w r0, r0, r1, lsr #3`: Arm's second operand can be shifted for free. So `%shr` has no code of its own on the m33; it is *folded* into the `eor.w`. RISC-V has no shifted operands and needs `srli` and `xor`. All of it is one piece (one colour): 4 bytes on the m33 and 4 bytes on rv32 (two 2-byte compressed instructions). Click `%shr` and the details say, per target, what happened to it, with a button that goes to the instruction it was folded into.
 
 ## Example 2: code without an IR origin (`spill`)
+
+![spill: frame and copy instructions without an IR origin, tagged](images/spill.png)
 
 `spill` keeps many values alive across two calls. Its first lines on both targets have no IR origin:
 
@@ -67,6 +71,8 @@ Note also the calls: on the m33 one `bl use` per call; on rv32 a `mv a0, ...` to
 
 ## Example 3: a loop (`loop_iv`)
 
+![loop_iv: jump arrows in the machine code, the selected rv32 bnez and its target](images/loop_iv.png)
+
 ```c
 int loop_iv(const int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }
 ```
@@ -76,6 +82,8 @@ The arrows left of the machine code addresses are the jumps: the m33 loops back 
 The IR differs between the targets here (RISC-V computes the trip count with `smax`), so each target has its own IR pane. Instructions that match across targets still share a colour; an IR instruction with code on only one target is tagged *no match*.
 
 ## The summary
+
+![The summary: where the bytes go per target, and every function's size on each](images/summary.png)
 
 `s` opens the summary: per target, a bar of where the bytes go (with an IR origin, or why not), and per function its size on each target, the difference and the share of bytes with an IR origin. Filter to functions with a difference, or with IR that only one target has, sort by any column, and click a row to go there.
 

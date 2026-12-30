@@ -47,6 +47,8 @@ build/bin/isadiff-gui build/isadiff/result.isadiff          # the GUI (cmake --b
 
 ## GUI
 
+![isadiff showing shift_fold: the IR shift folded into the Arm eor.w on m33, srli and xor on rv32](docs/images/shift_fold.png)
+
 The GUI shows one function at a time: its source, its LLVM IR (one pane per target, or one shared pane when the IR is the same) and its machine code per target. Each colour is one piece of the program, in every pane and on every target; hover a line to light up its piece everywhere and read in the status bar what it is. Grey lines with a tag on the right have no IR origin, and the tag says why (frame, spill, copy, ...); arrows left of the machine code are jumps.
 
 Press `h` in the GUI for the legend and all keys; [docs/gui.md](docs/gui.md) walks through three examples. The main keys: `[`/`]` previous/next function, `f` function list, `s` summary, `i` details, `n`/`p` next/previous piece, `u` next code without an IR origin, Cmd/Ctrl+C copy the selected piece, Cmd/Ctrl + `=`/`-`/`0` text size. Close a pane with the `x` in its header and bring it back from its chip in the status bar; drag pane borders to resize.
