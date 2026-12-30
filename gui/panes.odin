@@ -375,7 +375,14 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 
 	// Header: title, then the column names.
 	rl.DrawRectangleRec({p.x, 0, p.w, header_h}, PANEL)
-	draw_text(p.title, {p.x + 8, header_h * 0.1}, TEXT)
+	// The title, cut before the close button.
+	title_room := p.w - 40
+	if measure(p.title) > title_room {
+		n := clamp(int(title_room / measure("0")) - 2, 0, len(string(p.title)))
+		draw_text(fmt.ctprintf("%s..", string(p.title)[:n]), {p.x + 8, header_h * 0.1}, TEXT)
+	} else {
+		draw_text(p.title, {p.x + 8, header_h * 0.1}, TEXT)
+	}
 	// Close button.
 	cr := close_rect(p)
 	hot := rl.CheckCollisionPointRec(inp.mouse, cr)

@@ -109,7 +109,7 @@ select_ref :: proc(st: ^State, kind: Pane_Kind, target: int, ref: u32) {
 		if p.kind != kind || (kind != .Source && p.target != target && !p.shared) do continue
 		for l, i in p.lines do if l.ref == ref || slice.contains(l.refs, ref) {
 			select_line(st, &p, i)
-			p.scroll = max(0, f32(i) - 5)
+			p.scroll = f32(len(p.lines)) <= rows() ? 0 : max(0, f32(i) - 5) // a pane that fits stays at the top
 			st.anchor = pi
 			sync_scroll(st.panes[:], pi, rows())
 			return
@@ -422,6 +422,8 @@ main :: proc() {
 				} else if l.text_w > text_room(p, l) {
 					tooltip(l.text, mouse, panes_w)
 				}
+			} else if mouse.y < header_h && measure(p.title) > p.w - 40 {
+				tooltip(p.title, mouse, panes_w) // a cut title, whole
 			}
 		}
 		mu_render(&st.mu)
@@ -430,11 +432,11 @@ main :: proc() {
 
 		append(&frames, time.duration_milliseconds(time.tick_since(start)))
 		if frames[len(frames) - 1] > 10 && os.get_env("ISADIFF_TIMING", context.temp_allocator) != "" do fmt.eprintf("slow frame %d: %.1f ms (script line %d)\n", len(frames), frames[len(frames) - 1], script.at)
-		if scripted && script.screenshot != "" {rl.TakeScreenshot(fmt.ctprintf("%s", script.screenshot)); script.screenshot = ""}
+		if scripted && script.screenshot != "" {save_screenshot(script.screenshot); script.screenshot = ""}
 		if scripted && script.dump {dump_state(st); script.dump = false}
 		if scripted && script.quit do break
 		if screenshot != "" && len(frames) == 30 {
-			rl.TakeScreenshot(fmt.ctprintf("%s", screenshot))
+			save_screenshot(screenshot)
 			if !bench do break
 		}
 		if bench && !scripted && len(frames) >= 600 do break
@@ -512,6 +514,7 @@ layout :: proc(st: ^State, panes_w: f32) -> (vis: []int, sum: f32) {
 	x: f32 = 0
 	for &p in st.panes do p.w = 0
 	for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
+	for &p in st.panes do if f32(len(p.lines)) <= rows() do p.scroll = 0 // a pane that fits never scrolls
 	if st.anchor >= len(st.panes) || st.panes[st.anchor].hidden do st.anchor = vis[0]
 	return
 }
@@ -615,4 +618,16 @@ set_zoom :: proc(st: ^State, size: f32) {
 		st.selected_pane, st.selected_line, st.selected_group = &st.panes[sel_pane], sel_line, sel_group
 	}
 	st.flash, st.flash_until = fmt.aprintf("text size %.0f", font_size), rl.GetTime() + 1.5
+}
+
+// Saves the window as a PNG at its render size. (On a Retina screen raylib's
+// screenshot is twice too big, with the window in its lower left quarter.)
+save_screenshot :: proc(path: string) {
+	img := rl.LoadImageFromScreen()
+	defer rl.UnloadImage(img)
+	rw, rh := rl.GetRenderWidth(), rl.GetRenderHeight()
+	if img.width > rw || img.height > rh {
+		rl.ImageCrop(&img, {0, f32(img.height - rh), f32(rw), f32(rh)})
+	}
+	rl.ExportImage(img, fmt.ctprintf("%s", path))
 }
