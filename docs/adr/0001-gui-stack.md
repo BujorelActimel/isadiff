@@ -1,6 +1,6 @@
 # ADR 0001: GUI stack
 
-Status: **proposed**, waiting for a decision (#24).
+Status: **accepted** (2026-12-30): raylib + hand-rolled panes + `vendor:microui`.
 
 ## Requirements
 
@@ -36,4 +36,4 @@ Not prototyped: microui and SDL3 build on the same drawing that the raylib spike
 
 ## Decision
 
-To be taken by the maintainer (#24). Then #25–#28 build on it.
+Accepted by the maintainer (#24): raylib for the window and drawing, the panes hand-rolled as in the spike, `vendor:microui` for the side widgets. #25–#28 build on it.

@@ -39,6 +39,7 @@ build/bin/isadiff report build/isadiff/result.isadiff    # bytes per target and 
 build/bin/isadiff report build/isadiff/result.isadiff --function f   # f on every target, instruction by instruction
 build/bin/isadiff check --identity isadiff.json          # the plugin must not change code
 build/bin/isadiff check --accounting isadiff.json        # every byte attributed exactly once
+build/bin/isadiff-gui build/isadiff/result.isadiff          # the GUI (cmake --build build --target gui)
 ```
 
 `build` writes two files: `result.isadiff` for the GUI and `result.isadiff.jsonl`, one JSON record per line for `jq`, `grep` or an LLM (see `docs/format.md`).
@@ -51,3 +52,5 @@ The plugin runs at the end of the optimization pipeline. Use it from clang or op
 clang --target=riscv32-unknown-elf -Oz -g -c -fpass-plugin=build/lib/libisadiff.dylib t.c -o t.o
 opt -load-pass-plugin=build/lib/libisadiff.dylib -passes=isadiff-stamp t.ll -S -o -
 ```
+
+In the GUI, the panes scroll together by match group. Keys: `f` functions, `i` inspector, `s` summary, `c` connectors between panes, `n`/`p` next/previous group, `u` next code without an IR origin, arrows and page up/down to scroll, Escape to clear the selection. Drag the pane borders to resize.
