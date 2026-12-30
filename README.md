@@ -38,6 +38,7 @@ build/bin/isadiff build isadiff.json                     # compile, attribute, w
 build/bin/isadiff show isadiff.json --function f         # the same, then open the GUI on f
 build/bin/isadiff report build/isadiff/result.isadiff    # bytes per target and function
 build/bin/isadiff report build/isadiff/result.isadiff --function f   # f on every target, instruction by instruction
+build/bin/isadiff gap a/result.isadiff b/result.isadiff ...  # the byte gap between two targets, split into parts and patterns
 build/bin/isadiff check --identity isadiff.json          # the plugin must not change code
 build/bin/isadiff check --accounting isadiff.json        # every byte attributed exactly once
 build/bin/isadiff-gui build/isadiff/result.isadiff          # the GUI (cmake --build build --target gui)
