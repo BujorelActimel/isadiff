@@ -1,6 +1,7 @@
 #include "collect.h"
 
 #include "attribute.h"
+#include "match.h"
 
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -21,8 +22,9 @@ struct Collector {
   std::map<std::string, u32> files;       // path -> index
   std::map<std::string, u32> locs;        // "file:line:col:inlined_at" -> index
   std::map<std::string, u32> functions;   // name -> index
-  bool same_ir = false;                   // one group per (source, IR ID) across targets
-  std::map<std::pair<u32, u32>, u32> shared; // (source, ID) -> group, in same-IR mode
+  std::unordered_map<u64, u32> line_of;   // (source, target, IR ID) -> its IR line
+
+  static u64 key(u32 source, u32 target, u32 id) { return u64(source) << 40 | u64(target) << 32 | id; }
 
   u32 file(const std::string &path) {
     auto [it, added] = files.try_emplace(path, u32(r.files.size()));
@@ -104,23 +106,8 @@ struct Collector {
           u.st.insts[id - 1].opcode != "phi" && u.st.insts[id - 1].opcode != "br" && u.st.insts[id - 1].opcode != "alloca")
         fates[id].why = "no code here: most likely moved into an OUTLINED_FUNCTION (the machine outliner drops IR locations)";
 
-    // IR ID -> its IR line, and per-ID group (one per ID with code).
-    std::vector<u32> id_line(u.st.insts.size() + 1, NONE), id_group(u.st.insts.size() + 1, NONE);
-    for (u32 id = 1; id <= u.st.insts.size(); ++id)
-      if (u.attr.id_bytes[id]) {
-        // Same IR: one group per IR instruction, shared by all targets.
-        // Otherwise one per target until cross-target matching (#22/#23).
-        if (same_ir) {
-          auto [it, added] = shared.try_emplace({source, id}, u32(r.groups.size()));
-          id_group[id] = it->second;
-          if (!added)
-            continue;
-        } else {
-          id_group[id] = u32(r.groups.size());
-        }
-        u32 key = same_ir ? (source << 20) ^ id : (target << 24) ^ id; // stable between runs
-        r.groups.push_back({GROUP_1_1, CONF_EXACT, key, NONE}); // kind: see set_kinds
-      }
+    // IR ID -> its IR line. Groups are made at the end, across targets (make_groups).
+    std::vector<u32> id_line(u.st.insts.size() + 1, NONE);
 
     for (const std::string &name : names) {
       FuncTarget ft;
@@ -146,7 +133,7 @@ struct Collector {
           u32 l = line(IR_INST, in.text);
           IrLine &ir = r.ir_lines[l];
           ir.loc = loc(u.st, in.loc);
-          ir.group = id_group[id];
+          line_of[key(source, target, id)] = l;
           ir.state = fates[id].state;
           ir.info_first = u32(r.infos.size());
           info("id", std::to_string(id));
@@ -166,7 +153,7 @@ struct Collector {
           for (u32 into : fates[id].into)
             r.folded.push_back(id_line[into]);
           ir.folded_count = u32(r.folded.size()) - ir.folded_first;
-          ir.group = id_group[fates[id].into[0]];
+
         }
       }
       ft.ir_count = u32(r.ir_lines.size()) - ft.ir_first;
@@ -191,12 +178,12 @@ struct Collector {
           u32 id = u.attr.ids[i];
           const Origin &o = origins[i];
           m.ir = id ? id_line[id] : NONE;
-          m.group = id ? id_group[id] : NONE;
-          if (m.kind == MC_CODE && (m.group == NONE || o.reason != REASON_NONE)) {
+          if (m.kind == MC_CODE && (!id || o.reason != REASON_NONE)) {
             // No IR origin, or a spill/reload that only copied a neighbour's location.
-            m.group = NONE;
+            m.ir = NONE;
             m.reason = o.reason == REASON_NONE ? REASON_UNKNOWN : o.reason;
           }
+          // The group comes from the IR line, at the end (make_groups).
           if (m.kind == MC_DATA && o.owner_id)
             m.ir = id_line[o.owner_id]; // the instruction using this pool slot or jump table
           m.info_first = u32(r.infos.size());
@@ -218,6 +205,75 @@ struct Collector {
 
 // A group's kind from its machine instructions per target: 1:1, 1:n (one
 // on the first target that has code, several on another), n:1, n:m.
+// The groups (#23): connected IR lines, linked by folding (a folded
+// instruction belongs with the code it was folded into) and by cross-target
+// matching (#22). Every component with machine code is a group; machine
+// lines join the group of their IR line. A group's confidence is its weakest
+// link; its colour key is stable between runs (from its smallest
+// (source, target, ID)).
+void make_groups(Result &r, const std::unordered_map<u64, u32> &line_of, const std::vector<std::vector<IrPair>> &pairs) {
+  size_t n = r.ir_lines.size();
+  std::vector<u32> parent(n), conf(n, CONF_EXACT);
+  for (u32 i = 0; i < n; ++i)
+    parent[i] = i;
+  auto find = [&](u32 x) {
+    while (parent[x] != x)
+      x = parent[x] = parent[parent[x]];
+    return x;
+  };
+  auto unite = [&](u32 a, u32 b, u32 c) {
+    a = find(a), b = find(b);
+    if (a != b)
+      parent[b] = a;
+    conf[a] = std::max({conf[a], conf[b], c});
+  };
+  for (u32 i = 0; i < n; ++i)
+    for (u32 k = r.ir_lines[i].folded_first; k < r.ir_lines[i].folded_first + r.ir_lines[i].folded_count; ++k)
+      unite(i, r.folded[k], CONF_EXACT);
+  for (u32 s = 0; s < pairs.size(); ++s)
+    for (const IrPair &p : pairs[s]) {
+      auto a = line_of.find(Collector::key(s, p.ta, p.ida)), b = line_of.find(Collector::key(s, p.tb, p.idb));
+      if (a != line_of.end() && b != line_of.end())
+        unite(a->second, b->second, p.confidence);
+    }
+
+  // The smallest (source, target, ID) of each component, for the colour key.
+  std::vector<u64> smallest(n, ~u64(0));
+  for (const auto &[k, line] : line_of)
+    smallest[find(line)] = std::min(smallest[find(line)], k);
+  std::vector<u32> group(n, NONE);
+  for (u32 i = 0; i < n; ++i) {
+    const IrLine &l = r.ir_lines[i];
+    if (l.kind != IR_INST || l.state != STATE_CODE || group[find(i)] != NONE)
+      continue;
+    u32 root = find(i);
+    u64 h = smallest[root] * 0x9E3779B97F4A7C15ull; // spread neighbouring keys apart
+    group[root] = u32(r.groups.size());
+    r.groups.push_back({GROUP_1_1, conf[root], u32(h >> 32), NONE});
+  }
+  // Which targets each group's IR lines are on, to mark target-only code.
+  std::vector<u64> targets(r.groups.size());
+  for (u32 i = 0; i < n; ++i) {
+    IrLine &l = r.ir_lines[i];
+    if (l.kind != IR_INST)
+      continue;
+    l.group = group[find(i)];
+    if (l.group != NONE) {
+      targets[l.group] |= u64(1) << (l.target & 63);
+      if (r.groups[l.group].loc == NONE)
+        r.groups[l.group].loc = l.loc;
+    }
+  }
+  for (McLine &m : r.mc_lines)
+    if (m.kind == MC_CODE && m.reason == REASON_NONE && m.ir != NONE)
+      m.group = r.ir_lines[m.ir].group;
+  // IR with code that matches nothing on the other targets.
+  if (r.targets.size() > 1)
+    for (IrLine &l : r.ir_lines)
+      if (l.kind == IR_INST && l.state == STATE_CODE && l.group != NONE && __builtin_popcountll(targets[l.group]) == 1)
+        l.state = STATE_TARGET_ONLY;
+}
+
 void set_kinds(Result &r) {
   size_t nt = r.targets.size();
   std::vector<u32> count(r.groups.size() * nt);
@@ -252,9 +308,21 @@ std::string collect(const Build &b, Result &r) {
   std::strftime(created, sizeof created, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
   r.meta = {r.str("isadiff " ISADIFF_VERSION), r.str(created), MODE_PER_TARGET_IR};
 
-  Collector c{b, r, {}, {}, {}, b.config.mode == "same-ir", {}};
-  if (c.same_ir)
+  Collector c{b, r, {}, {}, {}, {}};
+  bool same_ir = b.config.mode == "same-ir";
+  if (same_ir)
     r.meta.mode = MODE_SAME_IR;
+
+  // Level 2 first (#22): match each source's IR across targets, from the side tables.
+  std::vector<std::vector<IrPair>> pairs(b.config.sources.size());
+  for (u32 s = 0; s < b.config.sources.size(); ++s) {
+    std::vector<SideTable> tables(b.config.targets.size());
+    std::vector<const SideTable *> ptrs(b.config.targets.size(), nullptr);
+    for (const Unit &u : b.units)
+      if (u.source == s && load_sidetable(u.sidetable, tables[u.target]).empty())
+        ptrs[u.target] = &tables[u.target];
+    pairs[s] = match_ir(ptrs, same_ir);
+  }
   for (u32 t = 0; t < b.config.targets.size(); ++t) {
     const TargetConfig &tc = b.config.targets[t];
     std::string flags;
@@ -273,12 +341,13 @@ std::string collect(const Build &b, Result &r) {
       return u.object + ": " + err;
     Target &t = r.targets[u.target];
     if (t.triple.len == 0) {
-      t.triple = r.str(d->st.triple);
-      t.cpu = r.str(d->st.functions.empty() ? "" : d->st.functions[0].cpu);
-      t.features = r.str(d->st.functions.empty() ? "" : d->st.functions[0].features);
+      t.triple = r.str(d->mir.triple.empty() ? d->st.triple : d->mir.triple); // same IR: the side table is the reference's
+      t.cpu = r.str(!d->mir.triple.empty() ? d->mir.cpu : d->st.functions.empty() ? "" : d->st.functions[0].cpu);
+      t.features = r.str(!d->mir.triple.empty() ? d->mir.features : d->st.functions.empty() ? "" : d->st.functions[0].features);
     }
     c.unit(u.target, u.source, *d);
   }
+  make_groups(r, c.line_of, pairs);
   set_kinds(r);
   compute_bytes(r);
   return validate(r);
