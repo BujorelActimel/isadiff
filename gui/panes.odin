@@ -343,19 +343,19 @@ line_y :: proc(p: ^Pane, i: int) -> f32 {
 // A tag shrinks to a coloured mark when the text would not fit beside it
 // (the status bar and the details still say what it is).
 tag_compact :: proc(p: ^Pane, l: Line) -> bool {
-	full := p.w - p.gutter_w - 12 - l.tag_w - 20
+	full := p.w - p.gutter_w - 12 - OVERVIEW_W - l.tag_w - 20
 	return full < min(l.text_w, 24 * measure("0"))
 }
 
 tag_rect :: proc(p: ^Pane, l: Line, y: f32) -> rl.Rectangle {
-	if tag_compact(p, l) do return {p.x + p.w - 10, y + 3, 6, LINE_H - 6}
+	if tag_compact(p, l) do return {p.x + p.w - OVERVIEW_W - 10, y + 3, 6, LINE_H - 6}
 	w := l.tag_w + 10
-	return {p.x + p.w - w - 6, y + 1, w, LINE_H - 2}
+	return {p.x + p.w - OVERVIEW_W - w - 6, y + 1, w, LINE_H - 2}
 }
 
 // The width left for a line's text, so that it never runs under its tag.
 text_room :: proc(p: ^Pane, l: Line) -> f32 {
-	room := p.w - p.gutter_w - 12
+	room := p.w - p.gutter_w - 12 - OVERVIEW_W
 	if l.tag != nil do room -= tag_compact(p, l) ? 12 : l.tag_w + 20
 	return room
 }
@@ -428,6 +428,7 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 		}
 	}
 	draw_jumps(st, p, bottom)
+	draw_overview(st, p, bottom)
 	rl.DrawLineEx({p.x + p.w - 0.5, 0}, {p.x + p.w - 0.5, bottom}, 1, RULE)
 }
 
@@ -631,4 +632,53 @@ draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
 			if ty >= HEADER_H && ty < bottom do rl.DrawRectangleLinesEx({p.x + 1, ty, p.w - 2, LINE_H}, 1, c)
 		}
 	}
+}
+
+OVERVIEW_W :: 10 // the overview strip at the right edge of each pane
+
+overview_rect :: proc(p: ^Pane, bottom: f32) -> rl.Rectangle {
+	return {p.x + p.w - OVERVIEW_W - 1, HEADER_H, OVERVIEW_W, bottom - HEADER_H}
+}
+
+// The whole pane in miniature: one row of pixels per slice of lines, in the
+// colour of the first line with one; the visible part outlined.
+draw_overview :: proc(st: ^State, p: ^Pane, bottom: f32) {
+	r := &st.result
+	o := overview_rect(p, bottom)
+	rl.DrawRectangleRec(o, {30, 32, 37, 255})
+	n := len(p.lines)
+	if n == 0 do return
+	scale := min(o.height / f32(n), 4) // at most 4 pixels per line
+	rows := int(f32(n) * scale)
+	for y := 0; y < rows; y += 1 {
+		first := int(f32(y) / scale)
+		last := max(first + 1, int(f32(y + 1) / scale))
+		c := rl.Color{}
+		for i in first ..< min(last, n) {
+			l := p.lines[i]
+			if l.group != format.NONE {
+				c = group_colour(r, l.group, l.group == st.selected_group || l.group == st.hover_group ? 255 : 170)
+				break
+			}
+			if l.tag != nil && c.a == 0 do c = {l.tag_colour.r, l.tag_colour.g, l.tag_colour.b, 120}
+		}
+		if c.a > 0 do rl.DrawRectangleRec({o.x + 1, o.y + f32(y), o.width - 2, 1}, c)
+	}
+	// The selected piece, wherever it is: a white tick.
+	if st.selected_group != format.NONE {
+		if i, ok := p.first_of[st.selected_group]; ok do rl.DrawRectangleRec({o.x, o.y + f32(i) * scale - 1, o.width, 3}, {240, 240, 245, 255})
+	}
+	visible := (bottom - HEADER_H) / LINE_H
+	rl.DrawRectangleLinesEx({o.x, o.y + p.scroll * scale, o.width, max(4, visible * scale)}, 1, {220, 222, 230, 200})
+}
+
+// Scrolls a pane so that the line at height y of its overview strip is in the
+// middle of the view.
+overview_scroll :: proc(p: ^Pane, y, bottom: f32) {
+	o := overview_rect(p, bottom)
+	n := len(p.lines)
+	if n == 0 do return
+	scale := min(o.height / f32(n), 4)
+	visible := (bottom - HEADER_H) / LINE_H
+	p.scroll = clamp((y - o.y) / scale - visible / 2, 0, f32(max(0, n - 1)))
 }

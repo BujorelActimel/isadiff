@@ -52,6 +52,7 @@ State :: struct {
 	only_target_only: bool,
 	sort:             Summary_Sort,
 	dragging:         int,
+	overview_drag:    ^Pane, // the pane whose overview strip is being dragged
 	picker_follow:    bool, // scroll the function list to the current function
 	hidden:           map[Pane_Key]bool, // panes closed by the user (kept across functions)
 	sites:            map[u32][dynamic]Site, // source line -> where its code is (#38)
@@ -88,7 +89,7 @@ go_to_function :: proc(st: ^State, f: u32) {
 	}
 	st.anchor = 0
 	st.selected_pane, st.selected_line, st.selected_group, st.hover_group = nil, -1, format.NONE, format.NONE
-	st.hover_pane, st.hover_line = nil, -1
+	st.hover_pane, st.hover_line, st.overview_drag = nil, -1, nil
 }
 
 // Selects the line showing an IR or machine line (going to its function),
@@ -301,7 +302,9 @@ main :: proc() {
 				st.fracs[li] = lw / panes_w * sum
 				st.fracs[ri] = (end - left.x - lw) / panes_w * sum
 			} else if inp.pressed {
-				if rl.CheckCollisionPointRec(mouse, close_rect(p)) {
+				if rl.CheckCollisionPointRec(mouse, overview_rect(p, h - FOOTER_H)) {
+					st.overview_drag = p
+				} else if rl.CheckCollisionPointRec(mouse, close_rect(p)) {
 					hide_pane(st, p)
 				} else if i := line_at(p, mouse.y); i >= 0 && p.lines[i].ref != format.NONE {
 					// A click on a source line's "inlined" tag goes to its next site (#38).
@@ -316,7 +319,13 @@ main :: proc() {
 				sync_scroll(st.panes[:], st.anchor, rows())
 			}
 		}
-		if inp.released do st.dragging = 0
+		if inp.released do st.dragging, st.overview_drag = 0, nil
+		if st.overview_drag != nil && inp.down {
+			// Dragging in an overview strip scrolls its pane; the others follow.
+			overview_scroll(st.overview_drag, mouse.y, h - FOOTER_H)
+			for &q, qi in st.panes do if &q == st.overview_drag do st.anchor = qi
+			sync_scroll(st.panes[:], st.anchor, rows())
+		}
 		if !over_ui && st.dragging == 0 {
 			hover_border := false
 			for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do hover_border = true
@@ -470,7 +479,7 @@ show_pane :: proc(st: ^State, p: ^Pane) {
 dump_state :: proc(st: ^State) {
 	r := &st.result
 	fmt.printf("function: %s\n", function_name(r, st.function))
-	for p in st.panes do fmt.printf("pane: %s%s\n", p.title, p.hidden ? " (closed)" : "")
+	for p in st.panes do fmt.printf("pane: %s [scroll %d]%s\n", p.title, int(p.scroll), p.hidden ? " (closed)" : "")
 	if st.selected_pane != nil && st.selected_line >= 0 {
 		fmt.printf("selected: %s: %s\n", st.selected_pane.title, st.selected_pane.lines[st.selected_line].text)
 	}

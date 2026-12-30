@@ -15,6 +15,7 @@ import rl "vendor:raylib"
 Input :: struct {
 	mouse:             rl.Vector2,
 	pressed, released: bool, // left button, this frame
+	down:              bool, // left button held
 	wheel:             f32,
 	keys:              [16]rl.KeyboardKey, // pressed this frame (with repeats)
 	nkeys:             int,
@@ -48,6 +49,7 @@ read_input :: proc() {
 	inp.mouse = rl.GetMousePosition()
 	inp.pressed = rl.IsMouseButtonPressed(.LEFT)
 	inp.released = rl.IsMouseButtonReleased(.LEFT)
+	inp.down = rl.IsMouseButtonDown(.LEFT)
 	inp.wheel = rl.GetMouseWheelMove()
 	for k := rl.GetKeyPressed(); k != .KEY_NULL; k = rl.GetKeyPressed() do push_key(k)
 	for k in REPEATING do if rl.IsKeyPressedRepeat(k) do push_key(k)
@@ -63,6 +65,7 @@ Script :: struct {
 	wait:       int,
 	mouse:      rl.Vector2,
 	release:    bool, // a click releases the button in the next frame
+	held:       bool, // the button is down (down ... up)
 	screenshot: string, // taken at the end of this frame
 	quit:       bool,
 	dump:       bool, // print the state at the end of this frame
@@ -100,6 +103,7 @@ script_input :: proc(s: ^Script) {
 	inp = {}
 	inp.mouse = s.mouse
 	if s.release {inp.released = true; s.release = false}
+	inp.down = s.held
 	if s.wait > 0 {s.wait -= 1; return}
 	for s.at < len(s.lines) {
 		f := strings.fields(s.lines[s.at], context.temp_allocator)
@@ -112,8 +116,8 @@ script_input :: proc(s: ^Script) {
 		switch f[0] {
 		case "move": s.mouse = {num(f, 1), num(f, 2)}
 		case "click": s.mouse = {num(f, 1), num(f, 2)}; inp.pressed = true; s.release = true
-		case "down": s.mouse = {num(f, 1), num(f, 2)}; inp.pressed = true
-		case "up": s.mouse = {num(f, 1), num(f, 2)}; inp.released = true
+		case "down": s.mouse = {num(f, 1), num(f, 2)}; inp.pressed = true; s.held = true; inp.down = true
+		case "up": s.mouse = {num(f, 1), num(f, 2)}; inp.released = true; s.held = false; inp.down = false
 		case "wheel": inp.wheel = num(f, 1)
 		case "key":
 			name := len(f) > 1 ? f[1] : ""
