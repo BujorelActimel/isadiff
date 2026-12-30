@@ -85,7 +85,7 @@ build_panes :: proc(r: ^format.Result) -> [dynamic]Pane {
 		if k not_in line_group do line_group[k] = l.group
 	}
 	for f, fi in r.files {
-		append(&src.lines, Line{text = cstr(fmt.tprintf("── %s", format.str(r, f.path))), group = format.NONE, ref = format.NONE})
+		append(&src.lines, Line{text = cstr(fmt.tprintf("== %s", format.str(r, f.path))), group = format.NONE, ref = format.NONE})
 		for i in 0 ..< f.line_count {
 			g := line_group[u64(fi) << 32 | u64(i + 1)] or_else format.NONE
 			append(&src.lines, Line{
@@ -116,7 +116,7 @@ build_panes :: proc(r: ^format.Result) -> [dynamic]Pane {
 		mc := Pane{kind = .Machine, target = ti, title = cstr(fmt.tprintf("%s machine code", name))}
 		for m, i in r.mc_lines {
 			if int(m.target) != ti do continue
-			gutter := m.kind == .Function ? "" : fmt.tprintf("%5x %d", m.addr, m.size)
+			gutter := m.kind == .Function ? "" : fmt.tprintf("%5s %d", fmt.tprintf("%x", m.addr), m.size) // pad as a string: Odin zero-pads numbers
 			append(&mc.lines, Line{
 				text = cstr(format.str(r, m.text)), gutter = cstr(gutter), group = m.group, reason = m.reason,
 				ref = u32(i), kind = u8(m.kind),

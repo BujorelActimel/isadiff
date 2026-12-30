@@ -1,7 +1,7 @@
 // isadiff GUI: shows a result (result.isadiff) as panes of source, IR and
 // machine code per target, coloured and scrolled together by match group.
 //
-//   isadiff-gui <result.isadiff> [--bench] [--screenshot <file.png>]
+//   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>]
 //
 // Keys: f functions, i inspector, s summary, c connectors, n / p next /
 // previous group, u next code without an IR origin, arrows / page up / page
@@ -123,10 +123,13 @@ main :: proc() {
 		os.exit(2)
 	}
 	bench := false
-	screenshot := ""
+	screenshot, start_function := "", ""
+	start_summary := false
 	for a, i in os.args[2:] {
 		if a == "--bench" do bench = true
 		if a == "--screenshot" && i + 3 < len(os.args) do screenshot = os.args[i + 3]
+		if a == "--function" && i + 3 < len(os.args) do start_function = os.args[i + 3]
+		if a == "--summary" do start_summary = true
 	}
 	st := new(State)
 	st.selected_line = -1
@@ -154,6 +157,14 @@ main :: proc() {
 	st.mu.text_height = mu_text_height
 
 	if err == "" do st.panes = build_panes(&st.result)
+	st.show_summary = start_summary
+	for f, fi in st.result.functions do if start_function != "" && format.str(&st.result, f.name) == start_function {
+		go_to_function(st, u32(fi))
+		for m, mi in st.result.mc_lines do if m.function == u32(fi) && m.kind == .Code {
+			select_ref(st, .Machine, int(m.target), u32(mi))
+			break
+		}
+	}
 	frames: [dynamic]f64
 	for !rl.WindowShouldClose() {
 		start := time.tick_now()

@@ -241,8 +241,9 @@ summary_body :: proc(st: ^State) {
 		b := function_bytes(r, f)
 		label := fmt.tprintf("%-28s", format.str(r, r.functions[f].name))
 		for x in b do label = fmt.tprintf("%s %7s", label, x < 0 ? "-" : fmt.tprintf("%d", x))
-		if nt > 1 do label = fmt.tprintf("%s %+6d", label, max(b[nt - 1], 0) - max(b[0], 0))
-		label = fmt.tprintf("%s  %5.1f%%", label, coverage(r, f))
+		// Odin pads numbers with zeros when given a width: format first, then pad the string.
+		if nt > 1 do label = fmt.tprintf("%s %7s", label, fmt.tprintf("%+d", max(b[nt - 1], 0) - max(b[0], 0)))
+		label = fmt.tprintf("%s %7s", label, fmt.tprintf("%.1f%%", coverage(r, f)))
 		if target_only[f] do label = fmt.tprintf("%s  target-only IR", label)
 		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, f)
 	}
