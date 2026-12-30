@@ -353,3 +353,66 @@ function_name :: proc(r: ^format.Result, f: u32) -> string {
 
 ORIGIN_COLOUR :: rl.Color{90, 170, 100, 255}
 DATA_COLOUR :: rl.Color{90, 94, 104, 255}
+
+help_window :: proc(st: ^State, rect: mu.Rect) {
+	if mu.window(&st.mu, "Help (h)", rect) {
+		help_body(st)
+	} else {
+		st.show_help = false // closed with its x
+	}
+}
+
+// A coloured square, then a label and a sentence.
+legend_row :: proc(ctx: ^mu.Context, c: rl.Color, label, text: string) {
+	mu.layout_row(ctx, {14, 110, -1}, 0)
+	sq := mu.layout_next(ctx)
+	mu.draw_rect(ctx, {sq.x + 2, sq.y + 4, 10, 10}, transmute(mu.Color)c)
+	mu.label(ctx, label)
+	mu.text(ctx, text)
+}
+
+help_body :: proc(st: ^State) {
+	ctx := &st.mu
+	section :: proc(ctx: ^mu.Context, s: string) {
+		mu.layout_row(ctx, {-1}, 0)
+		mu.label(ctx, s)
+	}
+	section(ctx, "WHAT YOU SEE")
+	mu.layout_row(ctx, {-1}, 0)
+	mu.text(ctx, "One function at a time: its source, its LLVM IR (one pane per target, or one shared pane when every target has the same IR) and its machine code per target, with each instruction's address and size in bytes.")
+	mu.text(ctx, "Each colour is one piece of the program, matched across panes and targets: the source line, the IR instructions made from it, and the machine instructions made from those. Hover a line to light its piece up everywhere; the status bar at the bottom says what it is. Click a line for the details panel.")
+	section(ctx, "MACHINE CODE WITHOUT AN IR ORIGIN (grey text, a tag on the right)")
+	for reason in format.Reason do if reason != .None && reason != .Target_Only && reason != .Unknown {
+		legend_row(ctx, REASON_COLOUR[reason], string(REASON_TAG[reason]), REASON_TEXT[reason])
+	}
+	legend_row(ctx, REASON_COLOUR[.Const_Pool], "data", "bytes inside the function that are data, not instructions (constant pool or jump table)")
+	section(ctx, "IR INSTRUCTIONS WITHOUT MACHINE CODE")
+	legend_row(ctx, {200, 200, 120, 255}, "folded", "another instruction does its work too (e.g. a shift folded into an Arm operand: eor.w r0, r0, r1, lsr #3); 'folded on m33' when only some targets fold it")
+	legend_row(ctx, {200, 200, 120, 255}, "no code", "removed during code generation (phis become register copies, casts vanish)")
+	legend_row(ctx, REASON_COLOUR[.Target_Only], "no match", "has machine code, but no matching IR on the other targets")
+	section(ctx, "SOURCE")
+	legend_row(ctx, {190, 170, 250, 255}, "inlined xN", "this line's code is in several places (inlined, or in several functions); hover for the list, click to visit them one by one")
+	section(ctx, "MARKS")
+	mu.layout_row(ctx, {-1}, 0)
+	mu.text(ctx, "A small coloured bar at the right of a line is a tag that did not fit: hover the line to read it in the status bar. Arrows left of the machine code addresses are jumps (bright for the branch under the mouse); a thin rule marks where a branch lands.")
+	section(ctx, "KEYS AND MOUSE")
+	keys := [?][2]string{
+		{"[  ]", "previous / next function"},
+		{"f", "function list (type to search)"},
+		{"s", "summary: bytes per function and target, where the bytes go"},
+		{"i", "details panel"},
+		{"n  p", "next / previous piece in the pane under the mouse"},
+		{"u", "next machine code without an IR origin"},
+		{"c", "lines connecting the pieces of neighbouring panes"},
+		{"arrows, page up/down, wheel", "scroll (the other panes follow)"},
+		{"Escape", "clear the selection"},
+		{"h, F1", "this help"},
+		{"x in a pane header", "close the pane; its chip in the status bar brings it back"},
+		{"drag a pane border", "resize"},
+	}
+	for k in keys {
+		mu.layout_row(ctx, {200, -1}, 0)
+		mu.label(ctx, k[0])
+		mu.text(ctx, k[1])
+	}
+}
