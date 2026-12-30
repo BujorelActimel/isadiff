@@ -28,3 +28,14 @@ LLVM cannot parse all the MIR it writes, though:
 - RISC-V: `llc` crashes on one Embench file (qrduino `qrframe.c`).
 
 So isadiff does not use LLVM's `MIRParser`: it reads the few things it needs from the MIR text itself (#17), which also doesn't need the target's codegen to be set up.
+
+## Linking MIR to the final instructions
+
+`link_mir` (tool/mir.cpp) walks each function's MIR instructions that emit bytes, in layout order, along the final instructions in address order:
+
+- most MIR instructions become one final instruction;
+- pseudos the asm printer expands become several, from a small table: `PseudoCALL`, `PseudoTAIL`, `PseudoCALLReg` (RISC-V: `auipc` + `jalr`/`jr`); each entry is covered by a corpus case;
+- `CONSTPOOL_ENTRY` and `JUMPTABLE_*` become as many data bytes as their size operand says;
+- a `nop` that MIR doesn't have is alignment padding added by the assembler.
+
+A link counts only if MIR and the line table give the same IR ID. One rule is needed for that: LLVM's DWARF writer ignores the locations of `frame-setup` instructions, so such an instruction is compared as ID 0 (seen with RISC-V `cm.push`). `isadiff check --mir <config>` reports the share of linked instructions and lists the others. With LLVM 23.1.7 it is 100% on the corpus and on six Embench benchmarks, Cortex-M33 and RV32.
