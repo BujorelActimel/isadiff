@@ -9,6 +9,8 @@
 #include "llvm/Support/ThreadPool.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+
 
 extern char **environ;
 
@@ -135,11 +137,20 @@ std::string run_build(const Config &c, Build &b) {
     std::string tdir = out + "/" + c.targets[t].name;
     if (std::error_code ec = fs::create_directories(tdir))
       return "cannot create " + tdir + ": " + ec.message();
+    std::string pass;
+    if (std::string err = mir_stop_pass(c.llvm_prefix + "/bin/llc", target_triple(c.targets[t].flags), tdir, pass);
+        !err.empty())
+      return c.targets[t].name + ": " + err;
+    b.mir_pass.push_back(pass);
+    {
+      std::error_code ec; // for tools and people: which pass the .mir files stop after
+      llvm::raw_fd_ostream(tdir + "/mir-pass.txt", ec) << pass << "\n";
+    }
     for (unsigned s = 0; s < c.sources.size(); ++s) {
       Unit u;
       u.target = t, u.source = s;
       std::string base = tdir + "/" + stem(c.sources[s]);
-      u.object = base + ".o", u.sidetable = base + ".ids.json", u.log = base + ".log";
+      u.object = base + ".o", u.sidetable = base + ".ids.json", u.log = base + ".log", u.mir = base + ".mir";
       u.command = {b.clang};
       for (const auto *list : {&c.targets[t].flags, &c.common_flags})
         u.command.insert(u.command.end(), list->begin(), list->end());
@@ -158,11 +169,76 @@ std::string run_build(const Config &c, Build &b) {
     }
   }
 
+  // Each unit twice: the object, and the same compilation stopped just before
+  // the asm printer, writing MIR (docs/mir.md). Codegen is deterministic, so
+  // the MIR describes exactly the code in the object.
   std::vector<Job> jobs;
-  for (const Unit &u : b.units)
-    jobs.push_back({u.command, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable},
-                    c.sources[u.source] + " for target " + c.targets[u.target].name});
+  for (const Unit &u : b.units) {
+    std::string what = c.sources[u.source] + " for target " + c.targets[u.target].name;
+    jobs.push_back({u.command, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable}, what});
+    std::vector<std::string> mir;
+    for (size_t i = 0; i < u.command.size(); ++i) {
+      if (u.command[i] == "-c")
+        mir.push_back("-S");
+      else if (u.command[i] == "-o" && i + 1 < u.command.size())
+        mir.insert(mir.end(), {"-o", u.mir}), ++i;
+      else
+        mir.push_back(u.command[i]);
+    }
+    mir.insert(mir.end(), {"-mllvm", "-stop-after=" + b.mir_pass[u.target]});
+    jobs.push_back({mir, u.mir + ".log", {}, what + " (MIR)"});
+  }
   return run_jobs(jobs);
+}
+
+std::string target_triple(const std::vector<std::string> &flags) {
+  for (size_t i = 0; i < flags.size(); ++i) {
+    llvm::StringRef f(flags[i]);
+    if (f.consume_front("--target=") || f.consume_front("-target="))
+      return f.str();
+    if ((f == "-target" || f == "--target") && i + 1 < flags.size())
+      return flags[i + 1];
+  }
+  return "";
+}
+
+std::string mir_stop_pass(const std::string &llc, const std::string &triple, const std::string &dir, std::string &pass) {
+  // The codegen pipeline as llc lists it, for an empty module of this triple.
+  std::string empty = dir + "/empty.ll", log = dir + "/pipeline.txt";
+  {
+    std::error_code ec;
+    llvm::raw_fd_ostream(empty, ec) << "";
+  }
+  std::vector<std::string> cmd = {llc, "-O2", "-debug-pass=Arguments", "-filetype=null", empty};
+  if (!triple.empty())
+    cmd.insert(cmd.begin() + 1, "-mtriple=" + triple);
+  if (run(cmd, log) != 0)
+    return "cannot list the codegen pipeline: " + slurp(log);
+  std::vector<llvm::StringRef> passes;
+  llvm::SmallVector<llvm::StringRef> words;
+  std::string text = slurp(log);
+  llvm::StringRef(text).split(words, ' ', -1, false);
+  for (llvm::StringRef w : words)
+    if (w.trim().starts_with("-"))
+      passes.push_back(w.trim().drop_front());
+  // The last pass before the asm printer that changes code (skip analyses).
+  static const char *const analyses[] = {"lazy-machine-block-freq", "machine-opt-remark-emitter", "machinedomtree",
+                                         "machinepostdomtree", "machine-loops", "reaching-defs-analysis",
+                                         "machine-block-freq", "machine-branch-prob", "lazy-branch-prob",
+                                         "stack-frame-layout", "edge-bundles", "slotindexes"};
+  size_t printer = passes.size();
+  for (size_t i = 0; i < passes.size(); ++i)
+    if (passes[i].ends_with("-asm-printer"))
+      printer = i;
+  for (size_t i = printer; i-- > 0;) {
+    if (std::find(std::begin(analyses), std::end(analyses), passes[i]) != std::end(analyses))
+      continue;
+    if (std::count(passes.begin(), passes.begin() + printer, passes[i]) != 1)
+      return "the last pass before the asm printer (" + passes[i].str() + ") runs more than once";
+    pass = passes[i].str();
+    return "";
+  }
+  return "no asm printer in the codegen pipeline of " + triple;
 }
 
 std::string run_jobs(const std::vector<Job> &jobs) {

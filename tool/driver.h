@@ -26,6 +26,7 @@ struct Config {
 struct Unit {
   unsigned target = 0, source = 0;
   std::string object, sidetable, log;
+  std::string mir; // the same compilation as MIR, just before the asm printer
   std::vector<std::string> command; // for error messages and the identity check
 };
 
@@ -35,7 +36,15 @@ struct Build {
   std::string out_dir;       // resolved output directory
   std::string clang_version; // first line of `clang --version`
   std::vector<Unit> units;    // target-major: all sources of target 0, then 1, ...
+  std::vector<std::string> mir_pass; // per target: the pass MIR is written after
 };
+
+// The target triple named in clang flags (--target=..., -target ...), or "".
+std::string target_triple(const std::vector<std::string> &flags);
+
+// The last code-changing pass before the asm printer in llc's pipeline for
+// `triple` (llc's -stop-after name). `dir` is for scratch files.
+std::string mir_stop_pass(const std::string &llc, const std::string &triple, const std::string &dir, std::string &pass);
 
 // Returns "" on success, else an error message.
 std::string load_config(const std::string &path, Config &out);
