@@ -23,6 +23,7 @@ Input :: struct {
 	nkeys_up:          int,
 	text:              [64]u8, // typed this frame
 	ntext:             int,
+	command:           bool, // Cmd (macOS) or Ctrl held
 }
 
 inp: Input
@@ -50,6 +51,7 @@ read_input :: proc() {
 	inp.pressed = rl.IsMouseButtonPressed(.LEFT)
 	inp.released = rl.IsMouseButtonReleased(.LEFT)
 	inp.down = rl.IsMouseButtonDown(.LEFT)
+	inp.command = rl.IsKeyDown(.LEFT_SUPER) || rl.IsKeyDown(.RIGHT_SUPER) || rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
 	inp.wheel = rl.GetMouseWheelMove()
 	for k := rl.GetKeyPressed(); k != .KEY_NULL; k = rl.GetKeyPressed() do push_key(k)
 	for k in REPEATING do if rl.IsKeyPressedRepeat(k) do push_key(k)
@@ -121,6 +123,7 @@ script_input :: proc(s: ^Script) {
 		case "wheel": inp.wheel = num(f, 1)
 		case "key":
 			name := len(f) > 1 ? f[1] : ""
+			if strings.has_prefix(name, "cmd+") {inp.command = true; name = name[4:]}
 			if k, ok := key_named(name); ok {
 				push_key(k)
 			} else if len(name) == 1 && name[0] >= 'a' && name[0] <= 'z' {

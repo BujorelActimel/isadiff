@@ -53,6 +53,9 @@ State :: struct {
 	sort:             Summary_Sort,
 	dragging:         int,
 	overview_drag:    ^Pane, // the pane whose overview strip is being dragged
+	copied:           string, // the last text copied (scripts: instead of the clipboard)
+	flash:            string, // a short message in the status bar, until flash_until
+	flash_until:      f64,
 	picker_follow:    bool, // scroll the function list to the current function
 	hidden:           map[Pane_Key]bool, // panes closed by the user (kept across functions)
 	sites:            map[u32][dynamic]Site, // source line -> where its code is (#38)
@@ -348,7 +351,8 @@ main :: proc() {
 			if key_pressed(.I) do st.show_inspector = !st.show_inspector
 			if key_pressed(.S) do st.show_summary = !st.show_summary
 			if key_pressed(.H) || key_pressed(.F1) do st.show_help = !st.show_help
-			if key_pressed(.C) do st.connectors = !st.connectors
+			if key_pressed(.C) && !inp.command do st.connectors = !st.connectors
+			if key_pressed(.C) && inp.command do copy_selection(st, scripted)
 			if key_pressed(.RIGHT_BRACKET) && int(st.function) + 1 < len(st.result.functions) {go_to_function(st, st.function + 1); st.picker_follow = true}
 			if key_pressed(.LEFT_BRACKET) && st.function > 0 {go_to_function(st, st.function - 1); st.picker_follow = true}
 			if key_pressed(.N) do jump(st, 1, proc(l: Line) -> bool {return l.group != format.NONE})
@@ -384,6 +388,7 @@ main :: proc() {
 			p := &st.panes[st.anchor]
 			if i := line_at(p, mouse.y); i >= 0 do status = describe(st, p, p.lines[i])
 		}
+		if rl.GetTime() < st.flash_until do status = st.flash
 		if status == "" do status = st.result.meta.mode == .Same_IR ? fmt.tprintf("same-IR mode: one IR lowered by every back end.   %s", HELP) : HELP
 		// Closed panes: a chip each at the right of the status bar; a click brings it back.
 		chip_x := panes_w - 6
@@ -484,12 +489,13 @@ dump_state :: proc(st: ^State) {
 		fmt.printf("selected: %s: %s\n", st.selected_pane.title, st.selected_pane.lines[st.selected_line].text)
 	}
 	if st.selected_group != format.NONE do fmt.printf("selected group: %d\n", st.selected_group)
+	for line in strings.split_lines(st.copied, context.temp_allocator) do if line != "" do fmt.printf("copied: %s\n", line)
 	for p in st.panes {
 		n := 0
 		for l in p.lines do if l.jump != 0 do n += 1
 		if n > 0 do fmt.printf("jumps: %s: %d\n", p.title, n)
 	}
-	fmt.printf("windows:%s%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "", st.show_help ? " help" : "")
+	fmt.printf("windows:%s%s%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "", st.show_help ? " help" : "", st.connectors ? " connectors" : "")
 }
 
 // Places the visible panes side by side; returns them and their total weight.
@@ -545,4 +551,37 @@ resolve_script_click :: proc(st: ^State, s: ^Script, panes_w, h: f32) {
 		}
 	}
 	inp.mouse = s.mouse
+}
+
+// Copies the selected piece (all its lines, per pane) or the selected line as
+// text. Scripts keep it in st.copied instead of the real clipboard.
+copy_selection :: proc(st: ^State, scripted: bool) {
+	r := &st.result
+	b := strings.builder_make(context.temp_allocator)
+	lines := 0
+	if st.selected_group != format.NONE {
+		g := st.selected_group
+		fmt.sbprintf(&b, "%s: %s\n", function_name(r, st.function), group_sentence(r, g))
+		for p in st.panes {
+			if p.hidden do continue
+			first := true
+			for l in p.lines do if l.group == g {
+				if first {fmt.sbprintf(&b, "== %s\n", p.title); first = false}
+				fmt.sbprintf(&b, "%8s  %s\n", l.gutter, l.text)
+				lines += 1
+			}
+		}
+	} else if st.selected_pane != nil && st.selected_line >= 0 {
+		l := st.selected_pane.lines[st.selected_line]
+		fmt.sbprintf(&b, "%s  %s\n", l.gutter, l.text)
+		lines = 1
+	} else {
+		st.flash, st.flash_until = "nothing selected to copy: click a line first", rl.GetTime() + 2
+		return
+	}
+	text := strings.to_string(b)
+	delete(st.copied)
+	st.copied = strings.clone(text)
+	if !scripted do rl.SetClipboardText(fmt.ctprintf("%s", text))
+	st.flash, st.flash_until = fmt.aprintf("copied %d line%s", lines, lines == 1 ? "" : "s"), rl.GetTime() + 2
 }

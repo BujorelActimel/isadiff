@@ -406,6 +406,7 @@ help_body :: proc(st: ^State) {
 		{"c", "lines connecting the pieces of neighbouring panes"},
 		{"arrows, page up/down, wheel", "scroll (the other panes follow)"},
 		{"Escape", "clear the selection"},
+		{"Cmd+C / Ctrl+C", "copy the selected piece (or line) as text"},
 		{"h, F1", "this help"},
 		{"x in a pane header", "close the pane; its chip in the status bar brings it back"},
 		{"drag a pane border", "resize"},

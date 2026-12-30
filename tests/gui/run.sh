@@ -72,5 +72,12 @@ expect jumps "^jumps: rv32 machine code .*: 2$"
 run help add "wait 3" "key h" "wait 1" "dump" "key h" "wait 1" "dump" "quit" > /dev/null
 [ "$(grep -c 'windows:.* help' "$work/help.out")" = 1 ] || { echo "FAIL: help: h did not toggle the help window"; fail=1; }
 
+# Cmd+C copies the selected piece: the eor.w on m33 and srli + xor on rv32 (#57).
+run copy shift_fold "wait 3" "line rv32 machine code | srli" "wait 1" "key cmd+c" "wait 1" "dump" "quit" > /dev/null
+expect copy "^copied: .*eor.w r0, r0, r1, lsr #3"
+expect copy "^copied: .*srli a1, a1, 0x3"
+expect copy "^copied: .*xor a0, a0, a1"
+reject copy "^windows:.*connectors"
+
 [ $fail -eq 0 ] && echo ok
 exit $fail
