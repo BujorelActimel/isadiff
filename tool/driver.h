@@ -13,6 +13,7 @@ struct TargetConfig {
   // Optional: this target's own files, by position in place of Config::sources
   // (IR files: .ll/.bc are target-specific, e.g. from rustc --emit=llvm-bc).
   std::vector<std::string> sources;
+  std::vector<std::string> link_flags; // added to Config::link_flags for this target
 };
 
 struct Config {
@@ -26,6 +27,10 @@ struct Config {
   // "per-target-ir": each target compiles the source itself. "same-ir": the
   // first target's optimized, stamped IR is lowered by every back end.
   std::string mode = "per-target-ir";
+  // Link each target's objects into one image (clang -fuse-ld=lld) and
+  // analyse the image: linker relaxation, removed functions (#32). Empty: objects only.
+  std::vector<std::string> link_flags;
+  bool link = false; // "link": true, or link_flags given
 };
 
 // One compilation: one source for one target.
@@ -43,6 +48,7 @@ struct Build {
   std::string clang_version; // first line of `clang --version`
   std::vector<Unit> units;    // target-major: all sources of target 0, then 1, ...
   std::vector<std::string> mir_pass; // per target: the pass MIR is written after
+  std::vector<std::string> images;   // per target: the linked image, if Config::link
 };
 
 // The file target t uses for source s: its own (TargetConfig::sources), or the common one.

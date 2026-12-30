@@ -21,7 +21,8 @@ namespace path = llvm::sys::path;
 
 bool fromJSON(const llvm::json::Value &v, TargetConfig &t, llvm::json::Path p) {
   llvm::json::ObjectMapper o(v, p);
-  return o && o.map("name", t.name) && o.mapOptional("flags", t.flags) && o.mapOptional("sources", t.sources);
+  return o && o.map("name", t.name) && o.mapOptional("flags", t.flags) && o.mapOptional("sources", t.sources) &&
+         o.mapOptional("link_flags", t.link_flags);
 }
 
 bool fromJSON(const llvm::json::Value &v, Config &c, llvm::json::Path p) {
@@ -29,7 +30,7 @@ bool fromJSON(const llvm::json::Value &v, Config &c, llvm::json::Path p) {
   return o && o.map("sources", c.sources) && o.map("targets", c.targets) &&
          o.mapOptional("common_flags", c.common_flags) && o.mapOptional("include", c.include) &&
          o.mapOptional("llvm_prefix", c.llvm_prefix) && o.mapOptional("out_dir", c.out_dir) &&
-         o.mapOptional("mode", c.mode);
+         o.mapOptional("mode", c.mode) && o.mapOptional("link_flags", c.link_flags) && o.mapOptional("link", c.link);
 }
 
 namespace {
@@ -113,6 +114,7 @@ int run(const std::vector<std::string> &command, const std::string &log, const s
 }
 
 static std::string run_same_ir(const Config &c, Build &b); // below
+std::string link_images(const Config &c, Build &b);        // below
 namespace {
 std::vector<std::string> llc_flags(const Config &c, unsigned t); // below
 }
@@ -181,8 +183,11 @@ std::string run_build(const Config &c, Build &b) {
     }
   }
 
-  if (c.mode == "same-ir")
-    return run_same_ir(c, b);
+  if (c.mode == "same-ir") {
+    if (std::string err = run_same_ir(c, b); !err.empty())
+      return err;
+    return link_images(c, b);
+  }
 
   // Each unit twice: the object, and the same compilation stopped just before
   // the asm printer, writing MIR (docs/mir.md). Codegen is deterministic, so
@@ -225,6 +230,30 @@ std::string run_build(const Config &c, Build &b) {
   }
   if (std::string err = run_jobs(stamp); !err.empty())
     return err;
+  if (std::string err = run_jobs(jobs); !err.empty())
+    return err;
+  return link_images(c, b);
+}
+
+std::string link_images(const Config &c, Build &b) {
+  b.images.assign(c.targets.size(), "");
+  if (!c.link && c.link_flags.empty())
+    return "";
+  std::vector<Job> jobs;
+  for (unsigned t = 0; t < c.targets.size(); ++t) {
+    std::string image = b.out_dir + "/" + c.targets[t].name + "/image.elf";
+    std::vector<std::string> cmd = {b.clang};
+    cmd.insert(cmd.end(), c.targets[t].flags.begin(), c.targets[t].flags.end());
+    cmd.push_back("-fuse-ld=lld");
+    for (const Unit &u : b.units)
+      if (u.target == t)
+        cmd.push_back(u.object);
+    cmd.insert(cmd.end(), c.link_flags.begin(), c.link_flags.end());
+    cmd.insert(cmd.end(), c.targets[t].link_flags.begin(), c.targets[t].link_flags.end());
+    cmd.insert(cmd.end(), {"-o", image});
+    jobs.push_back({cmd, image + ".log", {}, "linking " + c.targets[t].name});
+    b.images[t] = image;
+  }
   return run_jobs(jobs);
 }
 

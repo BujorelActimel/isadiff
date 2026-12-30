@@ -209,7 +209,9 @@ struct SideTable {
 void stamp(Module &M, const DenseMap<const Instruction *, unsigned> &ids) {
   StripDebugInfo(M);
   DIBuilder dib(M);
-  DIFile *file = dib.createFile("isadiff-ids", "");
+  // The directory names the source, so that in a linked image every line-table
+  // row can be traced back to its module (and its side table).
+  DIFile *file = dib.createFile("isadiff-ids", M.getSourceFileName());
   dib.createCompileUnit(DISourceLanguageName(dwarf::DW_LANG_C), file, "isadiff", /*isOptimized=*/true, "", 0, "",
                         DICompileUnit::LineTablesOnly);
   DISubroutineType *type = dib.createSubroutineType(dib.getOrCreateTypeArray({}));
