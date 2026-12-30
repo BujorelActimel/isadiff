@@ -41,7 +41,7 @@ Embench IoT (`-Oz`, Cortex-M33 vs RV32IMAC+Zba/Zbb/Zbs/Zcb/Zcmp, own IR per targ
 | qrduino | m33 / rv32 | 87.9% / 87.1% | 0 / 0 | 11.2% / 12.2% | 0.8% / 0.8% |
 | statemate | m33 / rv32 | 76.4% / 82.8% | 0.9% / 1.1% | 18.2% / 15.1% | 4.5% / 1.0% |
 
-The target-only code is real middle-end difference, not a matching failure: in statemate, GVN keeps a load of `@time` at every use on Cortex-M33, while on RV32 a single hoisted load (`%.pre.pre`, without a source location) replaces them; in the corpus, `llvm.smax` appears only on RV32 (Zbb has `max`).
+The target-only code is real middle-end difference, not a matching failure: in statemate, GVN keeps a load of `@time` at every use on Cortex-M33, while on RV32 a single hoisted load (`%.pre.pre`, without a source location) replaces them; in the corpus, `llvm.smax` appears only on RV32 (Zbb has `max`). On all of Embench, the two largest cases are rv32 in depthconv (23.6% of the bytes: IndVarSimplify's exit-condition rewrite keeps one-trip loops alive on RISC-V only) and nettle-aes (10.2%: different IR for byte extraction); see `docs/findings.md`.
 
 ## Known limits
 

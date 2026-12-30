@@ -74,3 +74,15 @@ The MIR (debug instructions and metadata numbers removed) is identical up to Mac
 To reproduce: compile `src/ud/libud.c` for `thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -Oz` to IR with and without `-g`, then compare `llc -stop-before=machine-sink` and `llc -stop-after=machine-sink` for `ludcmp`.
 
 For isadiff this is benign: the plugin replaces the debug info with line tables only (no variables, so no `DBG_VALUE`s), and its code is byte-identical to the build without `-g`, the code that ships. The identity check (`isadiff check --identity`) accepts that case with a note and still reports the `-g` difference. All other 18 benchmarks: identical with and without the plugin and with and without `-g`.
+
+## Target-only code from the middle end: LFTR on RISC-V (Embench depthconv, #54)
+
+In the evaluation on all of Embench, most benchmarks have under 2% of their machine code bytes in IR with no counterpart on the other target; rv32 has 23.6% in depthconv and 10.2% in nettle-aes. In both, the IR itself differs between the targets, so the code is genuinely target-only rather than missed by the matcher.
+
+**depthconv.** In `DepthwiseConvPerChannel`, the `batch` and `out_y` loops run once. Before IndVarSimplify, the function's IR is the same on both targets. On rv32, IndVarSimplify then rewrites the exit conditions of seven loops (linear function test replacement, LFTR: `%exitcond = icmp eq %iv, 1`); on m33 it rewrites none. At the end, rv32's IR keeps seven loops and m33's three, and the loop control of the one-trip loops exists only on rv32. With `-mllvm -disable-lftr`, rv32's `DepthwiseConvPerChannel` drops from 298 to 194 bytes (m33: 132 either way).
+
+LFTR is not a bad idea in general. Turning it off across all 19 benchmarks makes rv32 code bigger in most of them (nettle-aes +120 bytes, edn +46, qrduino +30) and smaller in a few (depthconv −98, picojpeg −20, slre −20). On m33 the effect is a few bytes either way. Why LFTR fires on RISC-V and not on Arm here is still open (a target hook, or the shape of the IR each target's earlier passes leave).
+
+**nettle-aes.** `_nettle_aes_encrypt` has 360 IR instructions on rv32 and 243 on m33. The rv32-only IR is mostly byte extraction and byte stores (`lshr`, `trunc`, `store i8`), plus a `umax` loop bound.
+
+This is the two-level split at work: isadiff matches what both targets have, and what only one target has is labelled as such ("no match" in the GUI, `target-only` in the report), whether its cause is the back end or, as here, the middle end.
