@@ -19,6 +19,7 @@
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/ModuleSlotTracker.h"
 #include "llvm/IR/PassManager.h"
@@ -220,6 +221,17 @@ void stamp(Module &M, const DenseMap<const Instruction *, unsigned> &ids) {
     F.setSubprogram(sp);
     for (Instruction &I : instructions(F))
       I.setDebugLoc(DILocation::get(M.getContext(), ids.lookup(&I), 0, sp));
+  }
+  // Research (#35): with ISADIFF_PCSECTIONS=1, also tag every instruction with
+  // !pcsections, a second channel: its machine code's addresses go into the
+  // section "isadiff_pcs" with the ID as auxiliary data.
+  if (const char *pcs = std::getenv("ISADIFF_PCSECTIONS"); pcs && StringRef(pcs) == "1") {
+    MDBuilder mdb(M.getContext());
+    Type *i32 = Type::getInt32Ty(M.getContext());
+    for (Function &F : M)
+      for (Instruction &I : instructions(F))
+        I.setMetadata(LLVMContext::MD_pcsections,
+                      mdb.createPCSections({{"isadiff_pcs", {ConstantInt::get(i32, ids.lookup(&I))}}}));
   }
   dib.finalize();
   if (!M.getModuleFlag("Debug Info Version"))
