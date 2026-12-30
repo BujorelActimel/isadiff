@@ -22,8 +22,24 @@ Tested with:
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # add -DLLVM_DIR=$(llvm-config --cmakedir) if LLVM is elsewhere
 cmake --build build                  # build/bin/isadiff, build/lib/libisadiff.dylib
 cmake --build build --target gui     # build/bin/isadiff-gui
-ctest --test-dir build               # smoke tests
+ctest --test-dir build               # tests
 ```
+
+Some tests also run on [Embench IoT](https://github.com/embench/embench-iot) when you configure with `-DISADIFF_EMBENCH_DIR=<checkout> -DISADIFF_EMBENCH_FLAGS="<include flags for board support and libc headers>"`.
+
+## Use
+
+Describe the sources and targets in a config file (see `docs/config.md`), then:
+
+```sh
+build/bin/isadiff build isadiff.json                     # compile, attribute, write the results
+build/bin/isadiff report build/isadiff/result.isadiff    # bytes per target and function
+build/bin/isadiff report build/isadiff/result.isadiff --function f   # f on every target, instruction by instruction
+build/bin/isadiff check --identity isadiff.json          # the plugin must not change code
+build/bin/isadiff check --accounting isadiff.json        # every byte attributed exactly once
+```
+
+`build` writes two files: `result.isadiff` for the GUI and `result.isadiff.jsonl`, one JSON record per line for `jq`, `grep` or an LLM (see `docs/format.md`).
 
 ## Pass plugin
 
