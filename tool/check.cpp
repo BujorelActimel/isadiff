@@ -181,8 +181,17 @@ Report check_identity(const Build &b) {
     Compared c = compare(with, without, have_d ? &d : nullptr, "with the plugin", "without the plugin");
     sections += c.sections, bytes += c.bytes;
     if (!c.problems.empty()) {
-      r.ok = false;
-      r.text += "MISMATCH " + what + ": code differs with the pass plugin\n" + c.problems;
+      // The plugin replaces the debug info before code generation; where -g
+      // itself changes code (an LLVM issue), the plugin gets the code of a
+      // build without -g. That is fine: it is the code that ships.
+      Compared n = compare(with, nodbg, nullptr, "with the plugin", "without -g");
+      if (n.problems.empty()) {
+        r.text += "note " + what + ": the code with the plugin differs from the code with -g but is identical to the "
+                  "code without -g (-g changes this code; see below)\n";
+      } else {
+        r.ok = false;
+        r.text += "MISMATCH " + what + ": code differs with the pass plugin\n" + c.problems;
+      }
     }
     if (!c.notes.empty())
       r.text += "note " + what + " (plugin):\n" + c.notes;
@@ -194,7 +203,7 @@ Report check_identity(const Build &b) {
       r.text += "note " + what + " (-g):\n" + g.notes;
   }
   r.text += "identity: " + std::to_string(b.units.size()) + " objects, " + std::to_string(sections) + " sections, " +
-            std::to_string(bytes) + " bytes " + (r.ok ? "identical with and without the plugin" : "checked") + "\n";
+            std::to_string(bytes) + " bytes " + (r.ok ? "identical with and without the plugin (or without -g)" : "checked") + "\n";
   r.text += debug_changes.empty() ? "(information) -g does not change code\n"
                                   : "(information) -g changes code, an LLVM issue worth reporting:\n" + debug_changes;
   return r;

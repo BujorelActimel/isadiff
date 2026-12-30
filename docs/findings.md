@@ -52,3 +52,25 @@ At `-Oz`, LLVM's machine outliner moves instruction sequences that repeat across
 In Embench picojpeg (`libpicojpeg.c`, `-Oz`), the code of `OUTLINED_FUNCTION_3` and `OUTLINED_FUNCTION_4` swaps between a build with `-g` and one without, on both Cortex-M33 and RV32. The stamped debug info of the isadiff plugin has the same effect on Cortex-M33. The code itself is identical: the same set of outlined functions exists in both builds, and call sites (relocations) point to the corresponding one. Only the numbering differs, so the machine outliner's order of creating outlined functions depends on debug locations.
 
 isadiff's identity check (`isadiff check --identity`) therefore compares outlined functions as a set, by content, and reports a renumbering as a note, not as a code change. Anything comparing builds by function name should do the same.
+
+## `-g` changes code: MachineSink on Arm (Embench ud, #52)
+
+Running isadiff on all 19 Embench IoT benchmarks (Cortex-M33, RV32, `-Oz`, LLVM 23.1.7), one function's code depends on `-g`: `ludcmp` in `ud` is 380 bytes with `-g` and 376 without. Without `-g`, the compare folds into a flag-setting subtract:
+
+```
+subs.w  r9, r6, #1
+```
+
+With `-g`, it doesn't:
+
+```
+cmp     r6, #1
+...
+sub.w   r9, r6, #1
+```
+
+The MIR (debug instructions and metadata numbers removed) is identical up to MachineSink and differs right after it: with `-g`, MachineSink sinks the `t2SUBri` into a successor block, so the peephole optimizer can no longer fold the `cmp` into it. Debug values must not change sinking decisions, so this is an LLVM bug.
+
+To reproduce: compile `src/ud/libud.c` for `thumbv8m.main-none-eabi -mcpu=cortex-m33 -mfloat-abi=soft -Oz` to IR with and without `-g`, then compare `llc -stop-before=machine-sink` and `llc -stop-after=machine-sink` for `ludcmp`.
+
+For isadiff this is benign: the plugin replaces the debug info with line tables only (no variables, so no `DBG_VALUE`s), and its code is byte-identical to the build without `-g`, the code that ships. The identity check (`isadiff check --identity`) accepts that case with a note and still reports the `-g` difference. All other 18 benchmarks: identical with and without the plugin and with and without `-g`.
