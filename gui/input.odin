@@ -84,6 +84,8 @@ key_named :: proc(name: string) -> (rl.KeyboardKey, bool) {
 	case "enter": return .ENTER, true
 	case "backspace": return .BACKSPACE, true
 	case "slash": return .SLASH, true
+	case "[": return .LEFT_BRACKET, true
+	case "]": return .RIGHT_BRACKET, true
 	}
 	return .KEY_NULL, false
 }

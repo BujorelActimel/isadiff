@@ -50,5 +50,10 @@ expect inline "selected: .*IR.*%mul\.i2 = "
 run search add "wait 3" "move 1300 38" "wait 1" "click 1300 38" "type outline_b" "wait 2" "move 1260 87" "wait 1" "click 1260 87" "wait 2" "dump" "quit" > /dev/null
 expect search "^function: outline_b$"
 
+# ] and [ move through the function list.
+run brackets add "wait 3" "key ]" "wait 1" "key ]" "wait 1" "dump" "key [" "wait 1" "dump" "quit" > /dev/null
+expect brackets "^function: rotate$"
+expect brackets "^function: shift_fold$"
+
 [ $fail -eq 0 ] && echo ok
 exit $fail

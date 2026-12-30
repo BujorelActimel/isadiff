@@ -4,7 +4,7 @@
 //
 //   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>] [--script <file>]
 //
-// Keys: f functions, i details, s summary, c connectors, n / p next /
+// Keys: [ ] previous / next function, f functions, i details, s summary, c connectors, n / p next /
 // previous group, u next code without an IR origin, arrows / page up / page
 // down to scroll, Escape to clear the selection.
 package main
@@ -24,7 +24,7 @@ HEADER_H :: 40
 FOOTER_H :: 24
 SIDE_W :: 400
 
-HELP :: "f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
+HELP :: "[ ] previous/next function   f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
 
 State :: struct {
 	result:           format.Result,
@@ -48,6 +48,7 @@ State :: struct {
 	only_target_only: bool,
 	sort:             Summary_Sort,
 	dragging:         int,
+	picker_follow:    bool, // scroll the function list to the current function
 	hidden:           map[Pane_Key]bool, // panes closed by the user (kept across functions)
 	sites:            map[u32][dynamic]Site, // source line -> where its code is (#38)
 	site_cursor:      map[u32]int,
@@ -67,6 +68,7 @@ measure :: proc(s: cstring) -> f32 {
 // Shows a function: rebuilds the panes for it.
 go_to_function :: proc(st: ^State, f: u32) {
 	st.function = f
+	rl.SetWindowTitle(fmt.ctprintf("%s - isadiff - %s", function_name(&st.result, f), os.args[1]))
 	vmem.arena_free_all(&st.view)
 	{
 		context.allocator = vmem.arena_allocator(&st.view)
@@ -331,6 +333,8 @@ main :: proc() {
 			if key_pressed(.I) do st.show_inspector = !st.show_inspector
 			if key_pressed(.S) do st.show_summary = !st.show_summary
 			if key_pressed(.C) do st.connectors = !st.connectors
+			if key_pressed(.RIGHT_BRACKET) && int(st.function) + 1 < len(st.result.functions) {go_to_function(st, st.function + 1); st.picker_follow = true}
+			if key_pressed(.LEFT_BRACKET) && st.function > 0 {go_to_function(st, st.function - 1); st.picker_follow = true}
 			if key_pressed(.N) do jump(st, 1, proc(l: Line) -> bool {return l.group != format.NONE})
 			if key_pressed(.P) do jump(st, -1, proc(l: Line) -> bool {return l.group != format.NONE})
 			if key_pressed(.U) do jump(st, 1, proc(l: Line) -> bool {return l.group == format.NONE && l.reason != .None})

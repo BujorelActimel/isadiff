@@ -101,6 +101,14 @@ picker_body :: proc(st: ^State) {
 		if len(bytes) > 1 do append(&cells, bytes[0] >= 0 && bytes[1] >= 0 ? fmt.tprintf("%+d", bytes[1] - bytes[0]) : "")
 		label := row(r, fmt.tprintf("%s %s", u32(fi) == st.function ? ">" : " ", name), cells[:])
 		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, u32(fi))
+		if u32(fi) == st.function && st.picker_follow {
+			// Scroll the list so that the current function is in view.
+			cnt := mu.get_current_container(ctx)
+			rr := ctx.last_rect
+			if rr.y < cnt.body.y do cnt.scroll.y -= cnt.body.y - rr.y
+			else if rr.y + rr.h > cnt.body.y + cnt.body.h do cnt.scroll.y += rr.y + rr.h - (cnt.body.y + cnt.body.h)
+			st.picker_follow = false
+		}
 	}
 }
 
