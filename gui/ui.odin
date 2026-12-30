@@ -150,20 +150,29 @@ inspector_body :: proc(st: ^State) {
 		mu.text(ctx, string(l.text))
 	case .IR:
 		ir := r.ir_lines[l.ref]
-		heading(ctx, fmt.tprintf("IR INSTRUCTION  (%s)", format.str(r, r.targets[ir.target].name)))
+		shared := l.refs != nil
+		heading(ctx, shared ? "IR INSTRUCTION  (the same on every target)" : fmt.tprintf("IR INSTRUCTION  (%s)", format.str(r, r.targets[ir.target].name)))
 		mu.text(ctx, format.str(r, ir.text))
 		if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("from source %s", loc_text(r, ir.loc)))
-		switch ir.state {
-		case .Code: mu.text(ctx, "has machine code (the lines of the same colour)")
-		case .Folded: mu.text(ctx, "no code of its own: folded into the instruction below, which does its work too")
-		case .Eliminated: mu.text(ctx, "no machine code: removed during code generation")
-		case .Target_Only: mu.text(ctx, "has machine code, but no matching IR on the other targets")
-		case .None:
-		}
-		for k in ir.folded_first ..< ir.folded_first + ir.folded_count {
-			into := r.folded[k]
-			if .SUBMIT in mu.button(ctx, fmt.tprintf("go to: %s", format.str(r, r.ir_lines[into].text)), .NONE, {}) {
-				select_ref(st, .IR, int(ir.target), into)
+		// Its fate on each target (one target unless the pane is shared).
+		refs := shared ? l.refs : []u32{l.ref}
+		for rf in refs do if rf != format.NONE {
+			x := r.ir_lines[rf]
+			fate := ""
+			switch x.state {
+			case .Code: fate = "has machine code (the lines of the same colour)"
+			case .Folded: fate = "no code of its own: folded into the instruction below, which does its work too"
+			case .Eliminated: fate = "no machine code: removed during code generation"
+			case .Target_Only: fate = "has machine code, but no matching IR on the other targets"
+			case .None:
+			}
+			if fate == "" do continue
+			mu.text(ctx, shared ? fmt.tprintf("%s: %s", format.str(r, r.targets[x.target].name), fate) : fate)
+			for k in x.folded_first ..< x.folded_first + x.folded_count {
+				into := r.folded[k]
+				if .SUBMIT in mu.button(ctx, fmt.tprintf("go to: %s", format.str(r, r.ir_lines[into].text)), .NONE, {}) {
+					select_ref(st, .IR, int(x.target), into)
+				}
 			}
 		}
 	case .Machine:

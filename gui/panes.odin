@@ -26,10 +26,19 @@ Line :: struct {
 	ref:    u32, // index into source_lines, ir_lines or mc_lines; format.NONE for headers
 	kind:   u8, // format.Ir_Kind / format.Mc_Kind (0 for source)
 	text_w, tag_w: f32, // measured once
+	refs:   []u32, // in a shared IR pane: the line on each target (format.NONE: none)
+}
+
+Pane_Key :: struct {
+	kind:   Pane_Kind,
+	target: int,
 }
 
 Pane :: struct {
 	kind:     Pane_Kind,
+	key:      Pane_Key, // which pane it is, across functions (to hide it)
+	shared:   bool, // one IR pane for every target
+	hidden:   bool,
 	target:   int, // -1 for the source pane
 	title:    cstring,
 	columns:  [3]cstring, // headers of the gutter, the text and the tag
@@ -127,30 +136,37 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 	panes: [dynamic]Pane
 	append(&panes, source_pane(r, f, sites))
 
-	shared_ir := r.meta.mode == .Same_IR
+	// IR lines of the function per target. One IR pane serves every target
+	// when the IR is the same: in same-IR mode, or when the texts are equal.
+	per_target := make([][dynamic]u32, len(r.targets), context.temp_allocator)
+	for l, i in r.ir_lines do if l.function == f do append(&per_target[l.target], u32(i))
+	shared_ir := r.meta.mode == .Same_IR || same_ir(r, per_target)
 	for t, ti in r.targets {
 		name := format.str(r, t.name)
 		if !shared_ir || ti == 0 {
-			ir := Pane{kind = .IR, target = ti, columns = {"id", "LLVM IR", "without code"}}
-			ir.title = cstr(shared_ir ? "IR (one IR for every target)" : fmt.tprintf("%s IR", name))
-			for l, i in r.ir_lines {
-				if int(l.target) != ti || l.function != f do continue
+			ir := Pane{kind = .IR, target = ti, key = {.IR, ti}, shared = shared_ir, columns = {"id", "LLVM IR", "without code"}}
+			ir.title = cstr(r.meta.mode == .Same_IR ? "IR (one IR for every target)" : shared_ir ? "IR (the same on every target)" : fmt.tprintf("%s IR", name))
+			for i, k in per_target[ti] {
+				l := r.ir_lines[i]
 				id := ""
-				for k in l.info_first ..< l.info_first + l.info_count do if format.str(r, r.infos[k].label) == "id" do id = format.str(r, r.infos[k].value)
+				for x in l.info_first ..< l.info_first + l.info_count do if format.str(r, r.infos[x].label) == "id" do id = format.str(r, r.infos[x].value)
 				line := Line{
 					text = cstr(fmt.tprintf("%s%s", l.kind == .Inst ? "  " : "", format.str(r, l.text))),
-					gutter = cstr(fmt.tprintf("%4s", id)), group = l.group, ref = u32(i), kind = u8(l.kind), colour = TEXT,
+					gutter = cstr(fmt.tprintf("%4s", id)), group = l.group, ref = i, kind = u8(l.kind), colour = TEXT,
+				}
+				if shared_ir {
+					// The same line on every target: its refs, and a group if target 0 has none.
+					line.refs = make([]u32, len(r.targets))
+					for &rf, tj in line.refs {
+						rf = k < len(per_target[tj]) ? per_target[tj][k] : format.NONE
+						if line.group == format.NONE && rf != format.NONE do line.group = r.ir_lines[rf].group
+					}
 				}
 				switch l.kind {
 				case .Function: line.colour = FUNC
 				case .Block: line.colour = BLOCK
 				case .End: line.colour = DIM
-				case .Inst:
-					#partial switch l.state {
-					case .Folded: line.tag, line.tag_colour, line.colour = "folded", {200, 200, 120, 255}, DIM
-					case .Eliminated: line.tag, line.tag_colour, line.colour = "no code", DIM, DIM
-					case .Target_Only: line.tag, line.tag_colour = "no match", REASON_COLOUR[.Target_Only]
-					}
+				case .Inst: ir_tag(r, &line, shared_ir ? line.refs : []u32{i})
 				}
 				append(&ir.lines, line)
 			}
@@ -159,7 +175,7 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 		}
 		bytes := 0
 		for ft in r.func_targets do if ft.function == f && int(ft.target) == ti do bytes += int(ft.bytes.total)
-		mc := Pane{kind = .Machine, target = ti, columns = {cstr(fmt.tprintf("%6s %2s", "addr", "B")), "instruction", "no IR origin"}}
+		mc := Pane{kind = .Machine, target = ti, key = {.Machine, ti}, columns = {cstr(fmt.tprintf("%6s %2s", "addr", "B")), "instruction", "no IR origin"}}
 		mc.title = cstr(fmt.tprintf("%s machine code   %d B", name, bytes))
 		for m, i in r.mc_lines {
 			if int(m.target) != ti || m.function != f || m.kind == .Function do continue
@@ -201,7 +217,7 @@ placeholder :: proc(text: string) -> Line {
 // The source lines function f comes from: per file (its own first, then the
 // files of code inlined into it) the range of lines its IR points at.
 source_pane :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) -> Pane {
-	src := Pane{kind = .Source, target = -1, title = "source", columns = {"line", "", ""}}
+	src := Pane{kind = .Source, target = -1, key = {.Source, -1}, title = "source", columns = {"line", "", ""}}
 	Range :: struct {lo, hi: u32}
 	ranges := make(map[u32]Range, context.temp_allocator)
 	order := make([dynamic]u32, context.temp_allocator)
@@ -306,6 +322,11 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 	// Header: title, then the column names.
 	rl.DrawRectangleRec({p.x, 0, p.w, HEADER_H}, PANEL)
 	draw_text(p.title, {p.x + 8, 4}, TEXT)
+	// Close button.
+	cr := close_rect(p)
+	hot := rl.CheckCollisionPointRec(rl.GetMousePosition(), cr)
+	if hot do rl.DrawRectangleRounded(cr, 0.3, 4, {80, 60, 66, 255})
+	draw_text("x", {cr.x + 5, cr.y + 1}, hot ? TEXT : DIM)
 	draw_text(p.columns[0], {p.x + 6 + p.gutter_w - 8 - measure(p.columns[0]), 22}, DIM)
 	// The text column's name, then the tag column's if there is room for both.
 	tag_x := p.x + p.w - measure(p.columns[2]) - 10
@@ -358,12 +379,12 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 
 // Bands between neighbouring panes that link the lines of one group, as in
 // diff tools (toggle with c).
-draw_connectors :: proc(st: ^State, h: f32) {
+draw_connectors :: proc(st: ^State, vis: []int, h: f32) {
 	r := &st.result
 	panes := st.panes[:]
 	bottom := h - FOOTER_H
-	for pi in 0 ..< len(panes) - 1 {
-		a, b := &panes[pi], &panes[pi + 1]
+	for k in 0 ..< len(vis) - 1 {
+		a, b := &panes[vis[k]], &panes[vis[k + 1]]
 		x0, x1 := a.x + a.w - 14, b.x + 2
 		for row := 0; HEADER_H + f32(row) * LINE_H < bottom; row += 1 {
 			i := int(a.scroll) + row
@@ -434,4 +455,59 @@ next_site :: proc(st: ^State, line: u32) {
 		select_ref(st, .IR, int(l.target), u32(i))
 		return
 	}
+}
+
+// Whether every target has the same IR text for a function (ignoring the
+// define line, whose attributes name the target).
+same_ir :: proc(r: ^format.Result, per_target: [][dynamic]u32) -> bool {
+	if len(per_target) < 2 do return false
+	for lines in per_target[1:] {
+		if len(lines) != len(per_target[0]) || len(lines) == 0 do return false
+		for i, k in lines {
+			a, b := r.ir_lines[per_target[0][k]], r.ir_lines[i]
+			if a.kind != b.kind || (a.kind != .Function && format.str(r, a.text) != format.str(r, b.text)) do return false
+		}
+	}
+	return true
+}
+
+IR_TAG := [format.Ir_State]cstring {
+	.Code        = "",
+	.Folded      = "folded",
+	.Eliminated  = "no code",
+	.Target_Only = "no match",
+	.None        = "",
+}
+
+// The tag of an IR instruction: why it has no code, on which targets if the
+// pane is shared and the targets differ ("folded on m33").
+ir_tag :: proc(r: ^format.Result, line: ^Line, refs: []u32) {
+	first := r.ir_lines[refs[0]].state
+	same := true
+	without := 0
+	for rf in refs do if rf != format.NONE {
+		s := r.ir_lines[rf].state
+		if s != first do same = false
+		if s == .Folded || s == .Eliminated do without += 1
+	}
+	if same {
+		if IR_TAG[first] == "" do return
+		line.tag = IR_TAG[first]
+	} else {
+		tag := ""
+		for rf in refs do if rf != format.NONE {
+			s := r.ir_lines[rf].state
+			if s == .Code || IR_TAG[s] == "" do continue
+			tag = fmt.tprintf("%s%s%s on %s", tag, tag == "" ? "" : ", ", IR_TAG[s], format.str(r, r.targets[r.ir_lines[rf].target].name))
+		}
+		if tag == "" do return
+		line.tag = cstr(tag)
+	}
+	line.tag_colour = first == .Target_Only && same ? REASON_COLOUR[.Target_Only] : {200, 200, 120, 255}
+	if without == len(refs) do line.colour = DIM
+}
+
+// The close button in a pane's header.
+close_rect :: proc(p: ^Pane) -> rl.Rectangle {
+	return {p.x + p.w - 22, 3, 18, 16}
 }

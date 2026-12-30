@@ -48,6 +48,7 @@ State :: struct {
 	only_target_only: bool,
 	sort:             Summary_Sort,
 	dragging:         int,
+	hidden:           map[Pane_Key]bool, // panes closed by the user (kept across functions)
 	sites:            map[u32][dynamic]Site, // source line -> where its code is (#38)
 	site_cursor:      map[u32]int,
 }
@@ -71,6 +72,7 @@ go_to_function :: proc(st: ^State, f: u32) {
 		context.allocator = vmem.arena_allocator(&st.view)
 		st.panes = build_panes(&st.result, f, &st.sites)
 	}
+	for &p in st.panes do p.hidden = is_hidden(st, &p)
 	if len(st.fracs) != len(st.panes) {
 		resize(&st.fracs, len(st.panes))
 		// Source and machine panes a little narrower than the IR panes (long lines).
@@ -91,8 +93,8 @@ select_ref :: proc(st: ^State, kind: Pane_Kind, target: int, ref: u32) {
 	if kind == .Machine do f = r.mc_lines[ref].function
 	if f != st.function do go_to_function(st, f)
 	for &p, pi in st.panes {
-		if p.kind != kind || (kind != .Source && p.target != target && !(kind == .IR && r.meta.mode == .Same_IR)) do continue
-		for l, i in p.lines do if l.ref == ref {
+		if p.kind != kind || (kind != .Source && p.target != target && !p.shared) do continue
+		for l, i in p.lines do if l.ref == ref || slice.contains(l.refs, ref) {
 			select_line(st, &p, i)
 			p.scroll = max(0, f32(i) - 5)
 			st.anchor = pi
@@ -248,8 +250,13 @@ main :: proc() {
 		}
 		side := st.show_picker || st.show_inspector ? f32(SIDE_W) : 0
 		panes_w := w - side
+		vis := visible(st)
+		sum: f32 = 0
+		for i in vis do sum += st.fracs[i]
 		x: f32 = 0
-		for &p, i in st.panes {p.x = x; p.w = st.fracs[i] * panes_w; x += p.w}
+		for &p in st.panes do p.w = 0
+		for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
+		if st.panes[st.anchor].hidden do st.anchor = vis[0]
 
 		mouse := rl.GetMousePosition()
 		over_ui := st.mu.hover_root != nil || mouse.x >= panes_w
@@ -261,15 +268,19 @@ main :: proc() {
 			p := &st.panes[st.anchor]
 			if i := line_at(p, mouse.y); i >= 0 do st.hover_group = p.lines[i].group
 			// Pane borders: drag to resize.
-			if rl.IsMouseButtonPressed(.LEFT) do for q, i in st.panes[1:] do if abs(mouse.x - q.x) < 5 do st.dragging = i + 1
-			if st.dragging > 0 {
-				left, right := &st.panes[st.dragging - 1], &st.panes[st.dragging]
+			// (st.dragging: index in vis of the pane right of the border, 0: none)
+			if rl.IsMouseButtonPressed(.LEFT) do for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do st.dragging = k
+			if st.dragging > 0 && st.dragging < len(vis) {
+				li, ri := vis[st.dragging - 1], vis[st.dragging]
+				left, right := &st.panes[li], &st.panes[ri]
 				end := right.x + right.w
 				lw := clamp(mouse.x - left.x, 80, end - left.x - 80)
-				st.fracs[st.dragging - 1] = lw / panes_w
-				st.fracs[st.dragging] = (end - left.x - lw) / panes_w
+				st.fracs[li] = lw / panes_w * sum
+				st.fracs[ri] = (end - left.x - lw) / panes_w * sum
 			} else if rl.IsMouseButtonPressed(.LEFT) {
-				if i := line_at(p, mouse.y); i >= 0 && p.lines[i].ref != format.NONE {
+				if rl.CheckCollisionPointRec(mouse, close_rect(p)) {
+					hide_pane(st, p)
+				} else if i := line_at(p, mouse.y); i >= 0 && p.lines[i].ref != format.NONE {
 					// A click on a source line's "inlined" tag goes to its next site (#38).
 					l := p.lines[i]
 					if p.kind == .Source && l.tag != nil && rl.CheckCollisionPointRec(mouse, tag_rect(p, l, line_y(p, i))) do next_site(st, l.ref)
@@ -285,7 +296,7 @@ main :: proc() {
 		if rl.IsMouseButtonReleased(.LEFT) do st.dragging = 0
 		if !over_ui && st.dragging == 0 {
 			hover_border := false
-			for q in st.panes[1:] do if abs(mouse.x - q.x) < 5 do hover_border = true
+			for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do hover_border = true
 			rl.SetMouseCursor(hover_border ? .RESIZE_EW : .DEFAULT)
 		}
 
@@ -325,8 +336,8 @@ main :: proc() {
 
 		rl.BeginDrawing()
 		rl.ClearBackground(BG)
-		for &p in st.panes do draw_pane(st, &p, h)
-		if st.connectors do draw_connectors(st, h)
+		for i in vis do draw_pane(st, &st.panes[i], h)
+		if st.connectors do draw_connectors(st, vis, h)
 
 		// Status bar: what the line under the mouse is, or the keys.
 		rl.DrawRectangleRec({0, h - FOOTER_H, panes_w, FOOTER_H}, PANEL)
@@ -337,7 +348,20 @@ main :: proc() {
 			if i := line_at(p, mouse.y); i >= 0 do status = describe(st, p, p.lines[i])
 		}
 		if status == "" do status = st.result.meta.mode == .Same_IR ? fmt.tprintf("same-IR mode: one IR lowered by every back end.   %s", HELP) : HELP
+		// Closed panes: a chip each at the right of the status bar; a click brings it back.
+		chip_x := panes_w - 6
+		for &p in st.panes do if p.hidden {
+			label := fmt.ctprintf("+ %s", p.title)
+			rect := rl.Rectangle{chip_x - measure(label) - 14, h - FOOTER_H + 3, measure(label) + 12, FOOTER_H - 6}
+			chip_x = rect.x - 6
+			hot := rl.CheckCollisionPointRec(mouse, rect)
+			rl.DrawRectangleRounded(rect, 0.4, 4, hot ? rl.Color{70, 75, 88, 255} : rl.Color{52, 56, 66, 255})
+			draw_text(label, {rect.x + 6, rect.y + 1}, TEXT)
+			if hot && rl.IsMouseButtonPressed(.LEFT) do show_pane(st, &p)
+		}
+		rl.BeginScissorMode(0, i32(h - FOOTER_H), i32(chip_x - 10), i32(FOOTER_H))
 		draw_text(fmt.ctprintf("%s", status), {10, h - FOOTER_H + 4}, status == HELP ? DIM : TEXT)
+		rl.EndScissorMode()
 
 		// Hover: an "inlined" tag lists its sites; a cut-off line is shown whole.
 		if !over_ui && st.dragging == 0 {
@@ -373,4 +397,39 @@ main :: proc() {
 		fmt.printf("%d panes, up to %d lines: frame avg %.2f ms, p99 %.2f ms\n", len(st.panes), lines,
 			sum / f64(len(frames) - 1), frames[1:][(len(frames) - 1) * 99 / 100])
 	}
+}
+
+// Indices of the panes shown, left to right.
+visible :: proc(st: ^State) -> []int {
+	vis := make([dynamic]int, context.temp_allocator)
+	for p, i in st.panes do if !p.hidden do append(&vis, i)
+	return vis[:]
+}
+
+// A shared IR pane stands for every target's IR pane: it is hidden only if
+// all of them are.
+is_hidden :: proc(st: ^State, p: ^Pane) -> bool {
+	if !p.shared do return st.hidden[p.key]
+	for _, t in st.result.targets do if !st.hidden[{.IR, t}] do return false
+	return true
+}
+
+hide_pane :: proc(st: ^State, p: ^Pane) {
+	if len(visible(st)) <= 1 do return // keep one
+	if p.shared {
+		for _, t in st.result.targets do st.hidden[{.IR, t}] = true
+	} else {
+		st.hidden[p.key] = true
+	}
+	p.hidden = true
+	if st.selected_pane == p {st.selected_pane = nil; st.selected_line = -1}
+}
+
+show_pane :: proc(st: ^State, p: ^Pane) {
+	if p.shared {
+		for _, t in st.result.targets do delete_key(&st.hidden, Pane_Key{.IR, t})
+	} else {
+		delete_key(&st.hidden, p.key)
+	}
+	p.hidden = false
 }
