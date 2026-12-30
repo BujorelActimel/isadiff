@@ -324,7 +324,7 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 	draw_text(p.title, {p.x + 8, 4}, TEXT)
 	// Close button.
 	cr := close_rect(p)
-	hot := rl.CheckCollisionPointRec(rl.GetMousePosition(), cr)
+	hot := rl.CheckCollisionPointRec(inp.mouse, cr)
 	if hot do rl.DrawRectangleRounded(cr, 0.3, 4, {80, 60, 66, 255})
 	draw_text("x", {cr.x + 5, cr.y + 1}, hot ? TEXT : DIM)
 	draw_text(p.columns[0], {p.x + 6 + p.gutter_w - 8 - measure(p.columns[0]), 22}, DIM)

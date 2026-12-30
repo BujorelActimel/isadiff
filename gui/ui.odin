@@ -43,29 +43,20 @@ mu_render :: proc(ctx: ^mu.Context) {
 
 // Feeds raylib's input to microui.
 mu_input :: proc(ctx: ^mu.Context) {
-	m := rl.GetMousePosition()
+	m := inp.mouse
 	mu.input_mouse_move(ctx, i32(m.x), i32(m.y))
-	wheel := rl.GetMouseWheelMove()
-	if wheel != 0 do mu.input_scroll(ctx, 0, i32(-wheel * 30))
-	buttons := [?]struct {r: rl.MouseButton, m: mu.Mouse}{{.LEFT, .LEFT}, {.RIGHT, .RIGHT}}
-	for b in buttons {
-		if rl.IsMouseButtonPressed(b.r) do mu.input_mouse_down(ctx, i32(m.x), i32(m.y), b.m)
-		if rl.IsMouseButtonReleased(b.r) do mu.input_mouse_up(ctx, i32(m.x), i32(m.y), b.m)
-	}
+	if inp.wheel != 0 do mu.input_scroll(ctx, 0, i32(-inp.wheel * 30))
+	if inp.pressed do mu.input_mouse_down(ctx, i32(m.x), i32(m.y), .LEFT)
+	if inp.released do mu.input_mouse_up(ctx, i32(m.x), i32(m.y), .LEFT)
 	keys := [?]struct {r: rl.KeyboardKey, m: mu.Key}{
 		{.LEFT_SHIFT, .SHIFT}, {.RIGHT_SHIFT, .SHIFT}, {.LEFT_CONTROL, .CTRL}, {.BACKSPACE, .BACKSPACE},
 		{.ENTER, .RETURN}, {.LEFT, .LEFT}, {.RIGHT, .RIGHT},
 	}
 	for k in keys {
-		if rl.IsKeyPressed(k.r) || rl.IsKeyPressedRepeat(k.r) do mu.input_key_down(ctx, k.m)
-		if rl.IsKeyReleased(k.r) do mu.input_key_up(ctx, k.m)
+		if key_pressed(k.r) do mu.input_key_down(ctx, k.m)
+		if key_released(k.r) do mu.input_key_up(ctx, k.m)
 	}
-	buf: [64]u8
-	n := 0
-	for ch := rl.GetCharPressed(); ch != 0 && n < 60; ch = rl.GetCharPressed() {
-		if ch < 128 {buf[n] = u8(ch); n += 1}
-	}
-	if n > 0 do mu.input_text(ctx, string(buf[:n]))
+	if inp.ntext > 0 do mu.input_text(ctx, string(inp.text[:inp.ntext]))
 }
 
 // Bytes of a function on each target (-1: not on that target).

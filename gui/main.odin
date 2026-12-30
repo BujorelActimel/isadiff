@@ -2,7 +2,7 @@
 // panes of source, IR and machine code per target, coloured and scrolled
 // together by match group.
 //
-//   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>]
+//   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>] [--script <file>]
 //
 // Keys: f functions, i details, s summary, c connectors, n / p next /
 // previous group, u next code without an IR origin, arrows / page up / page
@@ -190,12 +190,20 @@ main :: proc() {
 	}
 	bench := false
 	screenshot, start_function := "", ""
+	script: Script
+	scripted := false
 	start_summary := false
 	for a, i in os.args[2:] {
 		if a == "--bench" do bench = true
 		if a == "--screenshot" && i + 3 < len(os.args) do screenshot = os.args[i + 3]
 		if a == "--function" && i + 3 < len(os.args) do start_function = os.args[i + 3]
 		if a == "--summary" do start_summary = true
+		if a == "--script" && i + 3 < len(os.args) {
+			ok: bool
+			script, ok = load_script(os.args[i + 3])
+			if !ok {fmt.eprintln("cannot read", os.args[i + 3]); os.exit(2)}
+			scripted = true
+		}
 	}
 	st := new(State)
 	st.selected_line = -1
@@ -205,6 +213,7 @@ main :: proc() {
 	err: string
 	st.result, err = format.load(os.args[1])
 
+	rl.SetTraceLogLevel(.WARNING)
 	rl.SetConfigFlags({.WINDOW_HIGHDPI, .WINDOW_RESIZABLE, .MSAA_4X_HINT})
 	if !bench do rl.SetConfigFlags({.VSYNC_HINT})
 	rl.InitWindow(1600, 1000, "isadiff")
@@ -240,6 +249,12 @@ main :: proc() {
 	frames: [dynamic]f64
 	for !rl.WindowShouldClose() {
 		start := time.tick_now()
+		if scripted {
+			script_input(&script)
+			inp.keys_up, inp.nkeys_up = inp.keys, inp.nkeys // scripted keys are released at once
+		} else {
+			read_input()
+		}
 		w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		if err != "" {
 			rl.BeginDrawing()
@@ -258,7 +273,7 @@ main :: proc() {
 		for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
 		if st.panes[st.anchor].hidden do st.anchor = vis[0]
 
-		mouse := rl.GetMousePosition()
+		mouse := inp.mouse
 		over_ui := st.mu.hover_root != nil || mouse.x >= panes_w
 		mu_input(&st.mu)
 
@@ -269,7 +284,7 @@ main :: proc() {
 			if i := line_at(p, mouse.y); i >= 0 do st.hover_group = p.lines[i].group
 			// Pane borders: drag to resize.
 			// (st.dragging: index in vis of the pane right of the border, 0: none)
-			if rl.IsMouseButtonPressed(.LEFT) do for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do st.dragging = k
+			if inp.pressed do for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do st.dragging = k
 			if st.dragging > 0 && st.dragging < len(vis) {
 				li, ri := vis[st.dragging - 1], vis[st.dragging]
 				left, right := &st.panes[li], &st.panes[ri]
@@ -277,7 +292,7 @@ main :: proc() {
 				lw := clamp(mouse.x - left.x, 80, end - left.x - 80)
 				st.fracs[li] = lw / panes_w * sum
 				st.fracs[ri] = (end - left.x - lw) / panes_w * sum
-			} else if rl.IsMouseButtonPressed(.LEFT) {
+			} else if inp.pressed {
 				if rl.CheckCollisionPointRec(mouse, close_rect(p)) {
 					hide_pane(st, p)
 				} else if i := line_at(p, mouse.y); i >= 0 && p.lines[i].ref != format.NONE {
@@ -287,13 +302,13 @@ main :: proc() {
 					else do select_line(st, p, i)
 				}
 			}
-			wheel := rl.GetMouseWheelMove()
+			wheel := inp.wheel
 			if wheel != 0 {
 				p.scroll = clamp(p.scroll - wheel * 3, 0, f32(max(0, len(p.lines) - 1)))
 				sync_scroll(st.panes[:], st.anchor, rows())
 			}
 		}
-		if rl.IsMouseButtonReleased(.LEFT) do st.dragging = 0
+		if inp.released do st.dragging = 0
 		if !over_ui && st.dragging == 0 {
 			hover_border := false
 			for k in 1 ..< len(vis) do if abs(mouse.x - st.panes[vis[k]].x) < 5 do hover_border = true
@@ -304,22 +319,22 @@ main :: proc() {
 		if st.mu.focus_id == 0 {
 			a := &st.panes[st.anchor]
 			step: f32 = 0
-			if rl.IsKeyPressed(.DOWN) || rl.IsKeyPressedRepeat(.DOWN) do step = 1
-			if rl.IsKeyPressed(.UP) || rl.IsKeyPressedRepeat(.UP) do step = -1
-			if rl.IsKeyPressed(.PAGE_DOWN) do step = rows() - 2
-			if rl.IsKeyPressed(.PAGE_UP) do step = -(rows() - 2)
+			if key_pressed(.DOWN) do step = 1
+			if key_pressed(.UP) do step = -1
+			if key_pressed(.PAGE_DOWN) do step = rows() - 2
+			if key_pressed(.PAGE_UP) do step = -(rows() - 2)
 			if step != 0 {
 				a.scroll = clamp(a.scroll + step, 0, f32(max(0, len(a.lines) - 1)))
 				sync_scroll(st.panes[:], st.anchor, rows())
 			}
-			if rl.IsKeyPressed(.F) || rl.IsKeyPressed(.SLASH) do st.show_picker = !st.show_picker
-			if rl.IsKeyPressed(.I) do st.show_inspector = !st.show_inspector
-			if rl.IsKeyPressed(.S) do st.show_summary = !st.show_summary
-			if rl.IsKeyPressed(.C) do st.connectors = !st.connectors
-			if rl.IsKeyPressed(.N) do jump(st, 1, proc(l: Line) -> bool {return l.group != format.NONE})
-			if rl.IsKeyPressed(.P) do jump(st, -1, proc(l: Line) -> bool {return l.group != format.NONE})
-			if rl.IsKeyPressed(.U) do jump(st, 1, proc(l: Line) -> bool {return l.group == format.NONE && l.reason != .None})
-			if rl.IsKeyPressed(.ESCAPE) {st.selected_pane = nil; st.selected_line = -1; st.selected_group = format.NONE}
+			if key_pressed(.F) || key_pressed(.SLASH) do st.show_picker = !st.show_picker
+			if key_pressed(.I) do st.show_inspector = !st.show_inspector
+			if key_pressed(.S) do st.show_summary = !st.show_summary
+			if key_pressed(.C) do st.connectors = !st.connectors
+			if key_pressed(.N) do jump(st, 1, proc(l: Line) -> bool {return l.group != format.NONE})
+			if key_pressed(.P) do jump(st, -1, proc(l: Line) -> bool {return l.group != format.NONE})
+			if key_pressed(.U) do jump(st, 1, proc(l: Line) -> bool {return l.group == format.NONE && l.reason != .None})
+			if key_pressed(.ESCAPE) {st.selected_pane = nil; st.selected_line = -1; st.selected_group = format.NONE}
 		}
 		if bench {
 			a := &st.panes[len(st.panes) - 1]
@@ -357,7 +372,7 @@ main :: proc() {
 			hot := rl.CheckCollisionPointRec(mouse, rect)
 			rl.DrawRectangleRounded(rect, 0.4, 4, hot ? rl.Color{70, 75, 88, 255} : rl.Color{52, 56, 66, 255})
 			draw_text(label, {rect.x + 6, rect.y + 1}, TEXT)
-			if hot && rl.IsMouseButtonPressed(.LEFT) do show_pane(st, &p)
+			if hot && inp.pressed do show_pane(st, &p)
 		}
 		rl.BeginScissorMode(0, i32(h - FOOTER_H), i32(chip_x - 10), i32(FOOTER_H))
 		draw_text(fmt.ctprintf("%s", status), {10, h - FOOTER_H + 4}, status == HELP ? DIM : TEXT)
@@ -382,6 +397,9 @@ main :: proc() {
 		free_all(context.temp_allocator)
 
 		append(&frames, time.duration_milliseconds(time.tick_since(start)))
+		if scripted && script.screenshot != "" {rl.TakeScreenshot(fmt.ctprintf("%s", script.screenshot)); script.screenshot = ""}
+		if scripted && script.dump {dump_state(st); script.dump = false}
+		if scripted && script.quit do break
 		if screenshot != "" && len(frames) == 30 {
 			rl.TakeScreenshot(fmt.ctprintf("%s", screenshot))
 			if !bench do break
@@ -432,4 +450,16 @@ show_pane :: proc(st: ^State, p: ^Pane) {
 		delete_key(&st.hidden, p.key)
 	}
 	p.hidden = false
+}
+
+// The state as text, for tests (--script ... dump).
+dump_state :: proc(st: ^State) {
+	r := &st.result
+	fmt.printf("function: %s\n", function_name(r, st.function))
+	for p in st.panes do fmt.printf("pane: %s%s\n", p.title, p.hidden ? " (closed)" : "")
+	if st.selected_pane != nil && st.selected_line >= 0 {
+		fmt.printf("selected: %s: %s\n", st.selected_pane.title, st.selected_pane.lines[st.selected_line].text)
+	}
+	if st.selected_group != format.NONE do fmt.printf("selected group: %d\n", st.selected_group)
+	fmt.printf("windows:%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "")
 }
