@@ -1,0 +1,6 @@
+{"function": "select_branch", "checks": [
+  {"src_line": 2, "ir_opcode": "select", "target": "m33", "expect_mnemonics": ["mov.w", "cmp", "it", "movlt"]},
+  {"src_line": 2, "ir_opcode": "icmp", "target": "m33", "expect": "folded", "pending": "#20"},
+  {"src_line": 2, "ir_opcode": "icmp", "target": "rv32", "expect_mnemonics": ["slt"]},
+  {"src_line": 2, "ir_opcode": "select", "target": "rv32", "expect_mnemonics": ["addi", "ori"]}
+]}

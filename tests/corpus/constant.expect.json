@@ -1,0 +1,8 @@
+{"function": "constant", "checks": [
+  {"src_line": 2, "ir_opcode": "mul", "target": "m33", "expect_mnemonics": ["ldr"]},
+  {"src_line": 2, "ir_opcode": "add", "target": "m33", "expect_mnemonics": ["ldr", "mla"]},
+  {"data_bytes": 8, "target": "m33"},
+  {"src_line": 2, "ir_opcode": "mul", "target": "rv32", "expect_mnemonics": ["lui", "addi", "mul"]},
+  {"src_line": 2, "ir_opcode": "add", "target": "rv32", "expect_mnemonics": ["lui", "addi", "add"]},
+  {"target": "m33", "no_origin_reasons_subset": ["layout", "const-pool"], "pending": "#19"}
+]}

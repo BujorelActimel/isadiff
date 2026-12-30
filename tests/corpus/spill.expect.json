@@ -1,0 +1,7 @@
+{"function": "spill", "checks": [
+  {"src_line": 4, "ir_opcode": "call", "target": "m33", "expect_mnemonics": ["bl"]},
+  {"src_line": 4, "ir_opcode": "call", "target": "rv32", "expect_mnemonics": ["mv", "auipc", "jalr"]},
+  {"src_line": 6, "ir_opcode": "ret", "target": "m33", "expect_mnemonics": ["pop"]},
+  {"src_line": 6, "ir_opcode": "ret", "target": "rv32", "expect_mnemonics": ["cm.popret"]},
+  {"no_origin_reasons_subset": ["frame", "copy", "spill", "reload"], "pending": "#19"}
+]}

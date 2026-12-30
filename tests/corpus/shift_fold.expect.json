@@ -1,0 +1,7 @@
+{"function": "shift_fold", "checks": [
+  {"src_line": 2, "ir_opcode": "lshr", "target": "m33", "expect": "folded", "pending": "#20"},
+  {"src_line": 2, "ir_opcode": "lshr", "target": "m33", "expect": "eliminated"},
+  {"src_line": 2, "ir_opcode": "xor", "target": "m33", "expect_mnemonics": ["eor.w"]},
+  {"src_line": 2, "ir_opcode": "lshr", "target": "rv32", "expect": "code", "expect_mnemonics": ["srli"]},
+  {"src_line": 2, "ir_opcode": "xor", "target": "rv32", "expect_mnemonics": ["xor"]}
+]}

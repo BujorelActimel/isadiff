@@ -1,0 +1,4 @@
+{"function": "rotate", "checks": [
+  {"src_line": 2, "ir_opcode": "call", "target": "m33", "expect_mnemonics": ["ror.w"]},
+  {"src_line": 2, "ir_opcode": "call", "target": "rv32", "expect_mnemonics": ["rori"]}
+]}

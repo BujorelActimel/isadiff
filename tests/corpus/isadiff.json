@@ -1,0 +1,9 @@
+{
+  "sources": ["add.c", "shift_fold.c", "rotate.c", "switch_table.c", "spill.c", "inline.c", "constant.c",
+              "struct_copy.c", "i64_arith.c", "loop_iv.c", "select_branch.c", "tail_call.c"],
+  "common_flags": ["-Oz", "-ffunction-sections", "-fdata-sections", "-ffreestanding"],
+  "targets": [
+    {"name": "m33", "flags": ["--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mfloat-abi=soft", "-mfpu=none"]},
+    {"name": "rv32", "flags": ["--target=riscv32-unknown-elf", "-march=rv32imac_zba_zbb_zbs_zcb_zcmp", "-mabi=ilp32"]}
+  ]
+}

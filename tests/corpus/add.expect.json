@@ -1,0 +1,6 @@
+{"function": "add", "checks": [
+  {"src_line": 2, "ir_opcode": "add", "expect": "code", "expect_mnemonics": ["add"]},
+  {"src_line": 2, "ir_opcode": "ret", "target": "m33", "expect_mnemonics": ["bx"]},
+  {"src_line": 2, "ir_opcode": "ret", "target": "rv32", "expect_mnemonics": ["ret"]},
+  {"data_bytes": 0}
+]}

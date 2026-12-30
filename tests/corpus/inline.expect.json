@@ -1,0 +1,6 @@
+{"function": "inline_call", "checks": [
+  {"src_line": 2, "ir_opcode": "mul", "inlined": true, "count": 2},
+  {"src_line": 2, "ir_opcode": "mul", "inlined": true, "target": "rv32", "expect": "code", "expect_mnemonics": ["mul", "mul"]},
+  {"src_line": 5, "ir_opcode": "add", "target": "m33", "expect_mnemonics": ["mla"]},
+  {"src_line": 5, "ir_opcode": "add", "target": "rv32", "expect_mnemonics": ["add"]}
+]}

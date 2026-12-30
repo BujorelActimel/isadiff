@@ -1,0 +1,5 @@
+{"function": "tail_call", "checks": [
+  {"src_line": 3, "ir_opcode": "call", "target": "m33", "expect_mnemonics": ["b.w"]},
+  {"src_line": 3, "ir_opcode": "call", "target": "rv32", "expect_mnemonics": ["auipc", "jr"]},
+  {"src_line": 3, "ir_opcode": "ret", "expect": "eliminated"}
+]}

@@ -1,0 +1,6 @@
+{"function": "i64_arith", "checks": [
+  {"src_line": 2, "ir_opcode": "mul", "target": "m33", "expect_mnemonics": ["umull", "mla", "mla"]},
+  {"src_line": 2, "ir_opcode": "mul", "target": "rv32", "expect_mnemonics": ["mul", "mulhu", "mul", "mul", "add", "add"]},
+  {"src_line": 2, "ir_opcode": "add", "target": "m33", "expect_mnemonics": ["adds", "adc.w", "adds", "adcs"]},
+  {"src_line": 2, "ir_opcode": "add", "target": "rv32", "expect_mnemonics_include": ["sltu"]}
+]}
