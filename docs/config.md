@@ -11,7 +11,7 @@
     {"name": "m33", "flags": ["--target=thumbv8m.main-none-eabi", "-mcpu=cortex-m33", "-mfloat-abi=soft"]},
     {"name": "rv32", "flags": ["--target=riscv32-unknown-elf", "-march=rv32imac_zba_zbb_zbs_zcb_zcmp", "-mabi=ilp32"]}
   ],
-  "llvm_prefix": "/opt/homebrew/opt/llvm",
+
   "out_dir": "build/isadiff"
 }
 ```
@@ -22,7 +22,7 @@
 | `targets` | yes | `name` (unique, used for directories and in the results) and `flags` (target triple, CPU, ABI, ...) |
 | `common_flags` | no | flags for every target (optimization level, sections, defines) |
 | `include` | no | include flags; `-I<dir>` with a relative directory is relative to the config file |
-| `llvm_prefix` | no | where `bin/clang` is (default `/opt/homebrew/opt/llvm`); must be the LLVM the plugin was built against |
+| `llvm_prefix` | no | where `bin/clang`, `opt`, `llc` are (default: the LLVM isadiff was built against, which the plugin needs anyway) |
 | `out_dir` | no | output directory, relative to the config file (default `build/isadiff`); `--out` overrides it |
 
 For each target and source, the driver runs:

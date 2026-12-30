@@ -21,7 +21,7 @@ struct Config {
   std::vector<std::string> common_flags;
   std::vector<std::string> include; // flags such as -Iinclude, relative to dir
   std::vector<TargetConfig> targets;
-  std::string llvm_prefix = "/opt/homebrew/opt/llvm";
+  std::string llvm_prefix = ISADIFF_LLVM_PREFIX; // the LLVM isadiff was built against
   std::string out_dir = "build/isadiff";
   // "per-target-ir": each target compiles the source itself. "same-ir": the
   // first target's optimized, stamped IR is lowered by every back end.
