@@ -5,5 +5,6 @@
   {"data_bytes": 0, "target": "rv32"},
   {"src_line": 4, "ir_opcode": "mul", "target": "m33", "expect_mnemonics": ["movs", "muls"]},
   {"src_line": 4, "ir_opcode": "mul", "target": "rv32", "expect_mnemonics": ["li", "mul"]},
-  {"target": "rv32", "no_origin_reasons_subset": ["jump-table", "layout", "copy"], "pending": "#19"}
+  {"target": "rv32", "no_origin_reasons_subset": ["jump-table", "constant"]},
+  {"target": "m33", "no_origin_reasons_subset": ["layout", "constant"]}
 ]}

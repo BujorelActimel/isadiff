@@ -3,5 +3,5 @@
   {"src_line": 4, "ir_opcode": "load", "target": "rv32", "expect_mnemonics": ["lw"]},
   {"src_line": 4, "ir_opcode": "add", "expect_mnemonics": ["add"]},
   {"src_line": 4, "ir_opcode": "getelementptr", "expect": "folded"},
-  {"no_origin_reasons_subset": ["frame", "copy"], "pending": "#19"}
+  {"no_origin_reasons_subset": ["frame", "copy", "constant"]}
 ]}
