@@ -1,14 +1,16 @@
-// isadiff GUI: shows a result (result.isadiff) as panes of source, IR and
-// machine code per target, coloured and scrolled together by match group.
+// isadiff GUI: shows a result (result.isadiff) one function at a time, as
+// panes of source, IR and machine code per target, coloured and scrolled
+// together by match group.
 //
 //   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>]
 //
-// Keys: f functions, i inspector, s summary, c connectors, n / p next /
+// Keys: f functions, i details, s summary, c connectors, n / p next /
 // previous group, u next code without an IR origin, arrows / page up / page
 // down to scroll, Escape to clear the selection.
 package main
 
 import "core:fmt"
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:slice"
 import "core:time"
@@ -17,18 +19,25 @@ import rl "vendor:raylib"
 import "format"
 
 FONT_SIZE :: 14
-LINE_H :: 17
-HEADER_H :: 20
-SIDE_W :: 380
+LINE_H :: 18
+HEADER_H :: 40
+FOOTER_H :: 24
+SIDE_W :: 400
+
+HELP :: "f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
 
 State :: struct {
 	result:           format.Result,
+	function:         u32, // the function shown
+	view:             vmem.Arena, // the panes of the function shown
 	panes:            [dynamic]Pane,
+	fracs:            [dynamic]f32, // pane widths, as fractions
 	mu:               mu.Context,
 	anchor:           int, // the pane scrolling leads
 	selected_pane:    ^Pane,
 	selected_line:    int,
 	selected_group:   u32,
+	hover_group:      u32,
 	show_picker:      bool,
 	show_inspector:   bool,
 	show_summary:     bool,
@@ -54,36 +63,35 @@ measure :: proc(s: cstring) -> f32 {
 	return rl.MeasureTextEx(font, s, FONT_SIZE, 0).x
 }
 
-// Scrolls every pane to a function.
+// Shows a function: rebuilds the panes for it.
 go_to_function :: proc(st: ^State, f: u32) {
-	r := &st.result
-	for &p in st.panes {
-		for l, i in p.lines {
-			hit := false
-			switch p.kind {
-			case .IR: hit = r.ir_lines[l.ref].function == f && l.kind == u8(format.Ir_Kind.Function)
-			case .Machine: hit = r.mc_lines[l.ref].function == f && l.kind == u8(format.Mc_Kind.Function)
-			case .Source:
-			}
-			if hit {p.scroll = f32(i); break}
-		}
+	st.function = f
+	vmem.arena_free_all(&st.view)
+	{
+		context.allocator = vmem.arena_allocator(&st.view)
+		st.panes = build_panes(&st.result, f, &st.sites)
 	}
-	// The source pane: the first source line of the function's IR.
-	for l in r.ir_lines {
-		if l.function != f || l.loc == format.NONE do continue
-		loc := r.locs[l.loc]
-		for line, i in st.panes[0].lines do if line.ref == r.files[loc.file].first_line + loc.line - 1 {
-			st.panes[0].scroll = max(0, f32(i) - 3)
-			return
-		}
+	if len(st.fracs) != len(st.panes) {
+		resize(&st.fracs, len(st.panes))
+		// Source and machine panes a little narrower than the IR panes (long lines).
+		total: f32 = 0
+		for p, i in st.panes {st.fracs[i] = p.kind == .IR ? 1.2 : p.kind == .Source ? 1.0 : 0.85; total += st.fracs[i]}
+		for &w in st.fracs do w /= total
 	}
+	st.anchor = 0
+	st.selected_pane, st.selected_line, st.selected_group, st.hover_group = nil, -1, format.NONE, format.NONE
 }
 
-// Selects the line showing an IR or machine line, scrolls it into view, and
-// lines the other panes up with it.
+// Selects the line showing an IR or machine line (going to its function),
+// scrolls it into view, and lines the other panes up with it.
 select_ref :: proc(st: ^State, kind: Pane_Kind, target: int, ref: u32) {
+	r := &st.result
+	f := st.function
+	if kind == .IR do f = r.ir_lines[ref].function
+	if kind == .Machine do f = r.mc_lines[ref].function
+	if f != st.function do go_to_function(st, f)
 	for &p, pi in st.panes {
-		if p.kind != kind || (kind != .Source && p.target != target && !(kind == .IR && st.result.meta.mode == .Same_IR)) do continue
+		if p.kind != kind || (kind != .Source && p.target != target && !(kind == .IR && r.meta.mode == .Same_IR)) do continue
 		for l, i in p.lines do if l.ref == ref {
 			select_line(st, &p, i)
 			p.scroll = max(0, f32(i) - 5)
@@ -102,7 +110,7 @@ select_line :: proc(st: ^State, p: ^Pane, i: int) {
 }
 
 rows :: proc() -> f32 {
-	return (f32(rl.GetScreenHeight()) - HEADER_H) / LINE_H
+	return (f32(rl.GetScreenHeight()) - HEADER_H - FOOTER_H) / LINE_H
 }
 
 // Moves the selection in the anchor pane to the next line matching `want`.
@@ -119,9 +127,63 @@ jump :: proc(st: ^State, step: int, want: proc(l: Line) -> bool) {
 	}
 }
 
+// One sentence about a line, for the status bar.
+describe :: proc(st: ^State, p: ^Pane, l: Line) -> string {
+	r := &st.result
+	if l.ref == format.NONE do return ""
+	switch p.kind {
+	case .Source:
+		if l.group == format.NONE do return "this source line has no machine code in this function"
+		return "the coloured lines in the other panes are the code of this source line"
+	case .IR:
+		ir := r.ir_lines[l.ref]
+		if ir.kind != .Inst do return ""
+		#partial switch ir.state {
+		case .Folded: return "no code of its own: folded into the instruction that uses it (click for details)"
+		case .Eliminated: return "no machine code for this IR instruction"
+		case .Target_Only: return "has code, but no matching IR on the other targets"
+		}
+		if l.group != format.NONE do return group_sentence(r, l.group)
+	case .Machine:
+		m := r.mc_lines[l.ref]
+		if m.kind == .Data do return "data inside the function (constant pool or jump table)"
+		if m.group == format.NONE do return fmt.tprintf("no IR origin - %s", REASON_TEXT[m.reason])
+		return group_sentence(r, l.group)
+	}
+	return ""
+}
+
+// "m33: 1 instruction, 4 B  |  rv32: 2 instructions, 6 B  (same source location and IR shape)"
+group_sentence :: proc(r: ^format.Result, g: u32) -> string {
+	s := ""
+	for t, ti in r.targets {
+		n := 0
+		for m in r.mc_lines do if m.group == g && int(m.target) == ti do n += 1
+		bytes := r.group_bytes[int(g) * len(r.targets) + ti]
+		s = fmt.tprintf("%s%s%s: %d instruction%s, %d B", s, s == "" ? "" : "   |   ", format.str(r, t.name), n, n == 1 ? "" : "s", bytes)
+	}
+	return fmt.tprintf("%s   (%s)", s, CONFIDENCE_TEXT[r.groups[g].confidence])
+}
+
+CONFIDENCE_TEXT := [format.Confidence]string {
+	.Exact      = "the same IR instruction on every target",
+	.Structural = "matched by source location and IR shape",
+	.Location   = "matched by source location only",
+	.Block      = "matched by IR block",
+}
+
+tooltip :: proc(text: cstring, mouse: rl.Vector2, w: f32) {
+	size := rl.MeasureTextEx(font, text, FONT_SIZE, 0)
+	x := min(mouse.x + 14, w - size.x - 20)
+	rect := rl.Rectangle{x, mouse.y + 16, size.x + 14, size.y + 10}
+	rl.DrawRectangleRec(rect, TIP_BG)
+	rl.DrawRectangleLinesEx(rect, 1, RULE)
+	draw_text(text, {x + 7, mouse.y + 21}, TEXT)
+}
+
 main :: proc() {
 	if len(os.args) < 2 {
-		fmt.eprintln("usage: isadiff-gui <result.isadiff> [--bench] [--screenshot <file.png>]")
+		fmt.eprintln("usage: isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>]")
 		os.exit(2)
 	}
 	bench := false
@@ -136,6 +198,7 @@ main :: proc() {
 	st := new(State)
 	st.selected_line = -1
 	st.selected_group = format.NONE
+	st.hover_group = format.NONE
 	st.show_picker = true
 	err: string
 	st.result, err = format.load(os.args[1])
@@ -157,67 +220,74 @@ main :: proc() {
 	mu.init(&st.mu)
 	st.mu.text_width = mu_text_width
 	st.mu.text_height = mu_text_height
+	mu_theme(&st.mu)
 
 	if err == "" {
-		st.panes = build_panes(&st.result)
+		_ = vmem.arena_init_growing(&st.view)
 		st.sites = build_sites(&st.result)
-	}
-	st.show_summary = start_summary
-	for f, fi in st.result.functions do if start_function != "" && format.str(&st.result, f.name) == start_function {
-		go_to_function(st, u32(fi))
-		for m, mi in st.result.mc_lines do if m.function == u32(fi) && m.kind == .Code {
-			select_ref(st, .Machine, int(m.target), u32(mi))
-			break
+		go_to_function(st, 0)
+		for f, fi in st.result.functions do if start_function != "" && format.str(&st.result, f.name) == start_function {
+			go_to_function(st, u32(fi))
+			for m, mi in st.result.mc_lines do if m.function == u32(fi) && m.kind == .Code {
+				select_ref(st, .Machine, int(m.target), u32(mi))
+				break
+			}
 		}
 	}
+	st.show_summary = start_summary
 	frames: [dynamic]f64
 	for !rl.WindowShouldClose() {
 		start := time.tick_now()
 		w, h := f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 		if err != "" {
 			rl.BeginDrawing()
-			rl.ClearBackground(rl.RAYWHITE)
-			draw_text(fmt.ctprintf("cannot open %s:\n%s", os.args[1], err), {20, 20}, rl.MAROON)
+			rl.ClearBackground(BG)
+			draw_text(fmt.ctprintf("cannot open %s:\n%s", os.args[1], err), {20, 20}, REASON_COLOUR[.Spill])
 			rl.EndDrawing()
 			continue
 		}
 		side := st.show_picker || st.show_inspector ? f32(SIDE_W) : 0
 		panes_w := w - side
-		if len(st.panes) > 0 && (st.panes[len(st.panes) - 1].x + st.panes[len(st.panes) - 1].w != panes_w || st.panes[0].w == 0) {
-			for &p, i in st.panes {p.w = panes_w / f32(len(st.panes)); p.x = f32(i) * p.w}
-		}
+		x: f32 = 0
+		for &p, i in st.panes {p.x = x; p.w = st.fracs[i] * panes_w; x += p.w}
 
 		mouse := rl.GetMousePosition()
 		over_ui := st.mu.hover_root != nil || mouse.x >= panes_w
 		mu_input(&st.mu)
 
+		st.hover_group = format.NONE
 		if !over_ui {
 			for p, i in st.panes do if mouse.x >= p.x && mouse.x < p.x + p.w do st.anchor = i
+			p := &st.panes[st.anchor]
+			if i := line_at(p, mouse.y); i >= 0 do st.hover_group = p.lines[i].group
 			// Pane borders: drag to resize.
-			if rl.IsMouseButtonPressed(.LEFT) do for p, i in st.panes[1:] do if abs(mouse.x - p.x) < 4 do st.dragging = i + 1
+			if rl.IsMouseButtonPressed(.LEFT) do for q, i in st.panes[1:] do if abs(mouse.x - q.x) < 5 do st.dragging = i + 1
 			if st.dragging > 0 {
 				left, right := &st.panes[st.dragging - 1], &st.panes[st.dragging]
 				end := right.x + right.w
-				left.w = clamp(mouse.x - left.x, 60, end - left.x - 60)
-				right.x = left.x + left.w
-				right.w = end - right.x
+				lw := clamp(mouse.x - left.x, 80, end - left.x - 80)
+				st.fracs[st.dragging - 1] = lw / panes_w
+				st.fracs[st.dragging] = (end - left.x - lw) / panes_w
 			} else if rl.IsMouseButtonPressed(.LEFT) {
-				p := &st.panes[st.anchor]
-				if i := line_at(p, mouse.y); i >= 0 {
-					// A click on a source line's badge goes to its next site (#38).
-					_, rect, has_badge := badge(st, p, p.lines[i], HEADER_H + f32(i - int(p.scroll)) * LINE_H)
-					if has_badge && rl.CheckCollisionPointRec(mouse, rect) do next_site(st, p.lines[i].ref)
+				if i := line_at(p, mouse.y); i >= 0 && p.lines[i].ref != format.NONE {
+					// A click on a source line's "inlined" tag goes to its next site (#38).
+					l := p.lines[i]
+					if p.kind == .Source && l.tag != nil && rl.CheckCollisionPointRec(mouse, tag_rect(p, l, line_y(p, i))) do next_site(st, l.ref)
 					else do select_line(st, p, i)
 				}
 			}
 			wheel := rl.GetMouseWheelMove()
 			if wheel != 0 {
-				a := &st.panes[st.anchor]
-				a.scroll = clamp(a.scroll - wheel * 3, 0, f32(max(0, len(a.lines) - 1)))
+				p.scroll = clamp(p.scroll - wheel * 3, 0, f32(max(0, len(p.lines) - 1)))
 				sync_scroll(st.panes[:], st.anchor, rows())
 			}
 		}
 		if rl.IsMouseButtonReleased(.LEFT) do st.dragging = 0
+		if !over_ui && st.dragging == 0 {
+			hover_border := false
+			for q in st.panes[1:] do if abs(mouse.x - q.x) < 5 do hover_border = true
+			rl.SetMouseCursor(hover_border ? .RESIZE_EW : .DEFAULT)
+		}
 
 		// Keys (not while typing in the function search box).
 		if st.mu.focus_id == 0 {
@@ -248,38 +318,42 @@ main :: proc() {
 		}
 
 		mu.begin(&st.mu)
-		if st.show_picker do picker_window(st, {i32(panes_w), 0, SIDE_W, i32(st.show_inspector ? h / 2 : h)})
-		if st.show_inspector do inspector_window(st, {i32(panes_w), i32(st.show_picker ? h / 2 : 0), SIDE_W, i32(st.show_picker ? h / 2 : h)})
-		if st.show_summary do summary_window(st, {80, 60, i32(min(900, panes_w - 160)), i32(h - 120)})
+		if st.show_picker do picker_window(st, {i32(panes_w), 0, SIDE_W, i32(st.show_inspector ? h * 0.55 : h)})
+		if st.show_inspector do inspector_window(st, {i32(panes_w), i32(st.show_picker ? h * 0.55 : 0), SIDE_W, i32(st.show_picker ? h * 0.45 : h)})
+		if st.show_summary do summary_window(st, {60, 60, i32(min(1000, panes_w - 120)), i32(h - 140)})
 		mu.end(&st.mu)
 
 		rl.BeginDrawing()
-		rl.ClearBackground({250, 250, 248, 255})
+		rl.ClearBackground(BG)
 		for &p in st.panes do draw_pane(st, &p, h)
 		if st.connectors do draw_connectors(st, h)
-		// Hover: the whole line, which may be cut off by the pane width.
+
+		// Status bar: what the line under the mouse is, or the keys.
+		rl.DrawRectangleRec({0, h - FOOTER_H, panes_w, FOOTER_H}, PANEL)
+		rl.DrawLineEx({0, h - FOOTER_H + 0.5}, {panes_w, h - FOOTER_H + 0.5}, 1, RULE)
+		status := ""
 		if !over_ui {
 			p := &st.panes[st.anchor]
-			i := line_at(p, mouse.y)
-			_, rect, has_badge := badge(st, p, i >= 0 ? p.lines[i] : {}, HEADER_H + f32(i - int(p.scroll)) * LINE_H)
-			if i >= 0 && has_badge && rl.CheckCollisionPointRec(mouse, rect) {
-				// The badge's sites, one per line; a click cycles through them.
-				tip := fmt.tprintf("click to go to the next one:")
-				for s in st.sites[p.lines[i].ref] do tip = fmt.tprintf("%s\n%s", tip, site_text(&st.result, s))
-				ctip := fmt.ctprintf("%s", tip)
-				size := rl.MeasureTextEx(font, ctip, FONT_SIZE, 0)
-				x := min(mouse.x + 12, w - size.x - 12)
-				rl.DrawRectangleRec({x, mouse.y + 14, size.x + 10, size.y + 6}, {255, 255, 225, 245})
-				draw_text(ctip, {x + 5, mouse.y + 17}, rl.BLACK)
-			} else if i >= 0 && measure(p.lines[i].text) + p.gutter_w > p.w {
-				size := rl.MeasureTextEx(font, p.lines[i].text, FONT_SIZE, 0)
-				x := min(mouse.x + 12, w - size.x - 12)
-				rl.DrawRectangleRec({x, mouse.y + 14, size.x + 10, size.y + 6}, {255, 255, 225, 245})
-				draw_text(p.lines[i].text, {x + 5, mouse.y + 17}, rl.BLACK)
+			if i := line_at(p, mouse.y); i >= 0 do status = describe(st, p, p.lines[i])
+		}
+		if status == "" do status = st.result.meta.mode == .Same_IR ? fmt.tprintf("same-IR mode: one IR lowered by every back end.   %s", HELP) : HELP
+		draw_text(fmt.ctprintf("%s", status), {10, h - FOOTER_H + 4}, status == HELP ? DIM : TEXT)
+
+		// Hover: an "inlined" tag lists its sites; a cut-off line is shown whole.
+		if !over_ui && st.dragging == 0 {
+			p := &st.panes[st.anchor]
+			if i := line_at(p, mouse.y); i >= 0 {
+				l := p.lines[i]
+				if p.kind == .Source && l.tag != nil && rl.CheckCollisionPointRec(mouse, tag_rect(p, l, line_y(p, i))) {
+					tip := "this line's code is in several places (click to go to the next):"
+					for s in st.sites[l.ref] do tip = fmt.tprintf("%s\n  %s", tip, site_text(&st.result, s))
+					tooltip(fmt.ctprintf("%s", tip), mouse, panes_w)
+				} else if l.text_w > text_room(p, l) {
+					tooltip(l.text, mouse, panes_w)
+				}
 			}
 		}
 		mu_render(&st.mu)
-		if st.result.meta.mode == .Same_IR do draw_text("same IR: one IR lowered by every back end", {w - side - 330, 3}, rl.MAROON)
 		rl.EndDrawing()
 		free_all(context.temp_allocator)
 

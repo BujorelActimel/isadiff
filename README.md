@@ -53,4 +53,4 @@ clang --target=riscv32-unknown-elf -Oz -g -c -fpass-plugin=build/lib/libisadiff.
 opt -load-pass-plugin=build/lib/libisadiff.dylib -passes=isadiff-stamp t.ll -S -o -
 ```
 
-In the GUI, the panes scroll together by match group. Keys: `f` functions, `i` inspector, `s` summary, `c` connectors between panes, `n`/`p` next/previous group, `u` next code without an IR origin, arrows and page up/down to scroll, Escape to clear the selection. Drag the pane borders to resize.
+The GUI shows one function at a time (pick it with `f`): its source, its IR per target and its machine code per target. Each colour is one piece of the program in every pane; hovering a line lights up its piece everywhere and the status bar says what it is. Grey lines with a tag on the right have no IR origin, and the tag says why (frame, spill, copy, ...). Keys: `f` functions, `i` details, `s` summary, `c` connectors between panes, `n`/`p` next/previous group, `u` next code without an IR origin, arrows and page up/down to scroll, Escape to clear the selection. Drag the pane borders to resize.

@@ -3,6 +3,7 @@
 package main
 
 import "core:fmt"
+import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import mu "vendor:microui"
@@ -28,7 +29,7 @@ mu_render :: proc(ctx: ^mu.Context) {
 		case ^mu.Command_Rect:
 			rl.DrawRectangle(c.rect.x, c.rect.y, c.rect.w, c.rect.h, transmute(rl.Color)c.color)
 		case ^mu.Command_Icon:
-			glyph: cstring = c.id == .CLOSE ? "x" : c.id == .CHECK ? "✓" : c.id == .COLLAPSED ? ">" : c.id == .EXPANDED ? "v" : "?"
+			glyph: cstring = c.id == .CLOSE ? "x" : c.id == .CHECK ? "x" : c.id == .COLLAPSED ? ">" : c.id == .EXPANDED ? "v" : ""
 			draw_text(glyph, {f32(c.rect.x + c.rect.w / 2 - 4), f32(c.rect.y + 1)}, transmute(rl.Color)c.color)
 		case ^mu.Command_Clip:
 			if clipping do rl.EndScissorMode()
@@ -89,22 +90,31 @@ picker_body :: proc(st: ^State) {
 	if .SUBMIT in mu.textbox(ctx, st.search[:], &st.search_len) do mu.set_focus(ctx, ctx.last_id)
 	filter := string(st.search[:st.search_len])
 	r := &st.result
-	header := "function"
-	for t in r.targets do header = fmt.tprintf("%s  %s", header, format.str(r, t.name))
-	mu.label(ctx, header)
-	for f, fi in r.functions {
+	// Columns padded as strings (monospace font): name, bytes per target, difference.
+	row :: proc(r: ^format.Result, name: string, cells: []string) -> string {
+		n := len(name) > 24 ? fmt.tprintf("%s..", name[:22]) : name
+		s := fmt.tprintf("%-24s", n)
+		for c in cells do s = fmt.tprintf("%s %6s", s, c)
+		return s
+	}
+	cells := make([dynamic]string, context.temp_allocator)
+	for t in r.targets do append(&cells, format.str(r, t.name))
+	if len(r.targets) > 1 do append(&cells, "diff")
+	mu.label(ctx, row(r, "  function (bytes)", cells[:]))
+	for _, fi in r.functions {
 		name := function_name(r, u32(fi))
 		if filter != "" && !strings.contains(name, filter) do continue
 		bytes := function_bytes(r, u32(fi))
-		label := name
-		for b in bytes do label = fmt.tprintf("%s  %s", label, b < 0 ? "-" : fmt.tprintf("%d", b))
-		if len(bytes) > 1 && bytes[0] >= 0 && bytes[1] >= 0 do label = fmt.tprintf("%s  (%+d)", label, bytes[1] - bytes[0])
+		clear(&cells)
+		for b in bytes do append(&cells, b < 0 ? "-" : fmt.tprintf("%d", b))
+		if len(bytes) > 1 do append(&cells, bytes[0] >= 0 && bytes[1] >= 0 ? fmt.tprintf("%+d", bytes[1] - bytes[0]) : "")
+		label := row(r, fmt.tprintf("%s %s", u32(fi) == st.function ? ">" : " ", name), cells[:])
 		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, u32(fi))
 	}
 }
 
 inspector_window :: proc(st: ^State, rect: mu.Rect) {
-	if mu.window(&st.mu, "Inspector (i)", rect, {.NO_CLOSE}) {
+	if mu.window(&st.mu, "Details (i)", rect, {.NO_CLOSE}) {
 		inspector_body(st)
 	}
 }
@@ -114,55 +124,102 @@ inspector_body :: proc(st: ^State) {
 	mu.layout_row(ctx, {-1}, 0)
 	p := st.selected_pane
 	if p == nil || st.selected_line < 0 {
-		mu.text(ctx, "Click a line to see where it comes from. n / p: next / previous group, u: next code without an IR origin.")
+		mu.text(ctx, "How to read this:")
+		mu.text(ctx, "Each colour is one piece of the program: the same colour in the source, IR and machine code panes, on every target. Hover a line to light up its piece everywhere; click it for details here.")
+		mu.text(ctx, "Grey lines with a tag on the right have no IR origin (frame, spill, copy, ...): the tag says why. In the IR panes, 'folded' means the instruction has no code of its own because another instruction absorbed it.")
+		mu.text(ctx, "Keys: n / p next / previous piece, u next code without an IR origin, f function list, s summary.")
 		return
 	}
 	r := &st.result
 	l := p.lines[st.selected_line]
+	if l.ref == format.NONE do return
 	loc_text :: proc(r: ^format.Result, loc: u32) -> string {
 		s := ""
 		for l := loc; l != format.NONE; l = r.locs[l].inlined_at {
 			x := r.locs[l]
-			s = fmt.tprintf("%s%s%s:%d:%d", s, s == "" ? "" : "\n  inlined at ", format.str(r, r.files[x.file].path), x.line, x.col)
+			s = fmt.tprintf("%s%s%s:%d:%d", s, s == "" ? "" : "\n  inlined into ", filepath.base(format.str(r, r.files[x.file].path)), x.line, x.col)
 		}
 		return s
 	}
+	heading :: proc(ctx: ^mu.Context, s: string) {
+		mu.label(ctx, s)
+	}
 	switch p.kind {
 	case .Source:
-		mu.text(ctx, fmt.tprintf("source line %s", l.gutter))
+		heading(ctx, fmt.tprintf("SOURCE LINE %s", l.gutter))
+		mu.text(ctx, string(l.text))
 	case .IR:
 		ir := r.ir_lines[l.ref]
-		mu.text(ctx, fmt.tprintf("function: %s (%s)", function_name(r, ir.function), format.str(r, r.functions[ir.function].name)))
-		mu.text(ctx, fmt.tprintf("IR (%s)\n%s\nstate: %v", format.str(r, r.targets[ir.target].name), format.str(r, ir.text), ir.state))
-		if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("source: %s", loc_text(r, ir.loc)))
+		heading(ctx, fmt.tprintf("IR INSTRUCTION  (%s)", format.str(r, r.targets[ir.target].name)))
+		mu.text(ctx, format.str(r, ir.text))
+		if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("from source %s", loc_text(r, ir.loc)))
+		switch ir.state {
+		case .Code: mu.text(ctx, "has machine code (the lines of the same colour)")
+		case .Folded: mu.text(ctx, "no code of its own: folded into the instruction below, which does its work too")
+		case .Eliminated: mu.text(ctx, "no machine code: removed during code generation")
+		case .Target_Only: mu.text(ctx, "has machine code, but no matching IR on the other targets")
+		case .None:
+		}
 		for k in ir.folded_first ..< ir.folded_first + ir.folded_count {
 			into := r.folded[k]
-			if .SUBMIT in mu.button(ctx, fmt.tprintf("folded into: %s", format.str(r, r.ir_lines[into].text)), .NONE, {}) {
+			if .SUBMIT in mu.button(ctx, fmt.tprintf("go to: %s", format.str(r, r.ir_lines[into].text)), .NONE, {}) {
 				select_ref(st, .IR, int(ir.target), into)
 			}
 		}
-		for k in ir.info_first ..< ir.info_first + ir.info_count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
 	case .Machine:
 		m := r.mc_lines[l.ref]
-		mu.text(ctx, fmt.tprintf("function: %s (%s)", function_name(r, m.function), format.str(r, r.functions[m.function].name)))
+		heading(ctx, fmt.tprintf("MACHINE INSTRUCTION  (%s)", format.str(r, r.targets[m.target].name)))
 		hex := ""
 		for b in transmute([]u8)format.str(r, m.bytes) do hex = fmt.tprintf("%s%02x", hex, b)
-		mu.text(ctx, fmt.tprintf("%s\naddress 0x%x, %d bytes: %s\nclass: %v", format.str(r, m.text), m.addr, m.size, hex, m.class))
-		if m.ir != format.NONE {
+		mu.text(ctx, format.str(r, m.text))
+		mu.text(ctx, fmt.tprintf("%d bytes at 0x%x (%s), kind: %v", m.size, m.addr, hex, m.class))
+		if m.kind == .Data {
+			mu.text(ctx, "data inside the function (constant pool or jump table)")
+		} else if m.ir != format.NONE {
 			ir := r.ir_lines[m.ir]
-			mu.text(ctx, fmt.tprintf("IR: %s", format.str(r, ir.text)))
-			if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("source: %s", loc_text(r, ir.loc)))
+			mu.text(ctx, fmt.tprintf("from IR: %s", format.str(r, ir.text)))
+			if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("from source %s", loc_text(r, ir.loc)))
 		}
-		if m.group == format.NONE && m.kind == .Code do mu.text(ctx, fmt.tprintf("no IR origin: %v", m.reason))
-		if m.kind == .Data do mu.text(ctx, "data in the function (literal pool or jump table)")
-		for k in m.info_first ..< m.info_first + m.info_count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
+		if m.group == format.NONE && m.kind == .Code do mu.text(ctx, fmt.tprintf("no IR origin. %s", REASON_TEXT[m.reason]))
 	}
 	if l.group != format.NONE {
-		g := r.groups[l.group]
-		s := fmt.tprintf("group g%d: %v, %v", l.group, g.kind, g.confidence)
-		for t, ti in r.targets do s = fmt.tprintf("%s\n  %s: %d bytes", s, format.str(r, t.name), r.group_bytes[int(l.group) * len(r.targets) + ti])
-		mu.text(ctx, s)
+		heading(ctx, "MATCHED ACROSS TARGETS")
+		for t, ti in r.targets {
+			n := 0
+			for m in r.mc_lines do if m.group == l.group && int(m.target) == ti do n += 1
+			mu.text(ctx, fmt.tprintf("%s: %d instruction%s, %d bytes", format.str(r, t.name), n, n == 1 ? "" : "s", r.group_bytes[int(l.group) * len(r.targets) + ti]))
+		}
+		mu.text(ctx, CONFIDENCE_TEXT[r.groups[l.group].confidence])
 	}
+	// Everything else the analysis recorded (MIR opcode, stack slot, ...).
+	first, count: u32
+	if p.kind == .IR do first, count = r.ir_lines[l.ref].info_first, r.ir_lines[l.ref].info_count
+	if p.kind == .Machine do first, count = r.mc_lines[l.ref].info_first, r.mc_lines[l.ref].info_count
+	if count > 0 {
+		heading(ctx, "MORE")
+		for k in first ..< first + count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
+	}
+}
+
+// microui's colours, matched to the panes.
+mu_theme :: proc(ctx: ^mu.Context) {
+	c :: proc(x: rl.Color) -> mu.Color {return transmute(mu.Color)x}
+	s := &ctx._style
+	s.colors[.TEXT] = c(TEXT)
+	s.colors[.BORDER] = c(RULE)
+	s.colors[.WINDOW_BG] = c(PANEL)
+	s.colors[.TITLE_BG] = c({30, 32, 37, 255})
+	s.colors[.TITLE_TEXT] = c(TEXT)
+	s.colors[.BUTTON] = c({44, 47, 54, 255})
+	s.colors[.BUTTON_HOVER] = c({60, 64, 74, 255})
+	s.colors[.BUTTON_FOCUS] = c({74, 79, 92, 255})
+	s.colors[.BASE] = c(BG)
+	s.colors[.BASE_HOVER] = c({30, 32, 37, 255})
+	s.colors[.BASE_FOCUS] = c({34, 36, 42, 255})
+	s.colors[.SCROLL_BASE] = c({30, 32, 37, 255})
+	s.colors[.SCROLL_THUMB] = c({70, 74, 84, 255})
+	s.padding = 6
+	s.spacing = 3
 }
 
 Summary_Sort :: enum {
@@ -196,19 +253,47 @@ summary_body :: proc(st: ^State) {
 			mu.draw_rect(ctx, {x^, bar.y, w, bar.h}, transmute(mu.Color)c)
 			x^ += w
 		}
-		seg(ctx, &x, bar, t.bytes.attributed, t.bytes.total, {90, 160, 90, 255})
+		seg(ctx, &x, bar, t.bytes.attributed, t.bytes.total, ORIGIN_COLOUR)
 		for reason in format.Reason do if reason != .None {
 			c := REASON_COLOUR[reason]
 			c.a = 255
 			seg(ctx, &x, bar, t.bytes.by_reason[reason], t.bytes.total, c)
 		}
-		seg(ctx, &x, bar, t.bytes.data, t.bytes.total, {60, 60, 60, 255})
+		seg(ctx, &x, bar, t.bytes.data, t.bytes.total, DATA_COLOUR)
 	}
-	mu.layout_row(ctx, {110, 140, 150, -1}, 0)
-	mu.checkbox(ctx, "with a delta", &st.only_delta)
-	mu.checkbox(ctx, "with target-only IR", &st.only_target_only)
+	// Legend: only the kinds of bytes that occur.
+	{
+		Item :: struct {c: rl.Color, s: string}
+		items := make([dynamic]Item, context.temp_allocator)
+		append(&items, Item{ORIGIN_COLOUR, "with IR origin"})
+		for reason in format.Reason do if reason != .None {
+			n: u32 = 0
+			for t in r.targets do n += t.bytes.by_reason[reason]
+			if n > 0 do append(&items, Item{REASON_COLOUR[reason], string(REASON_TAG[reason])})
+		}
+		append(&items, Item{DATA_COLOUR, "data"})
+		widths := make([dynamic]i32, context.temp_allocator)
+		for it in items do append(&widths, 12, mu_text_width(nil, it.s) + 14)
+		mu.layout_row(ctx, widths[:], 16)
+		for it in items {
+			sq := mu.layout_next(ctx)
+			mu.draw_rect(ctx, {sq.x, sq.y + 3, 10, 10}, transmute(mu.Color)it.c)
+			mu.label(ctx, it.s)
+		}
+	}
+	mu.layout_row(ctx, {170, 220, 150, -1}, 0)
+	mu.checkbox(ctx, "with a difference", &st.only_delta)
+	mu.checkbox(ctx, "with unmatched IR", &st.only_target_only)
 	if .SUBMIT in mu.button(ctx, fmt.tprintf("sort: %v", st.sort)) do st.sort = Summary_Sort((int(st.sort) + 1) % len(Summary_Sort))
 	mu.label(ctx, "click a row to go there")
+	{
+		header := fmt.tprintf("%-28s", "function")
+		for t in r.targets do header = fmt.tprintf("%s %7s", header, format.str(r, t.name))
+		if nt > 1 do header = fmt.tprintf("%s %7s", header, "diff")
+		header = fmt.tprintf("%s %7s", header, "origin")
+		mu.layout_row(ctx, {-1}, 0)
+		mu.label(ctx, header)
+	}
 
 	rows := make([dynamic]u32, context.temp_allocator)
 	target_only := make([]bool, len(r.functions), context.temp_allocator)
@@ -241,12 +326,13 @@ summary_body :: proc(st: ^State) {
 	mu.layout_row(ctx, {-1}, 0)
 	for f in rows {
 		b := function_bytes(r, f)
-		label := fmt.tprintf("%-28s", function_name(r, f))
+		name := function_name(r, f)
+		label := fmt.tprintf("%-28s", len(name) > 28 ? fmt.tprintf("%s..", name[:26]) : name)
 		for x in b do label = fmt.tprintf("%s %7s", label, x < 0 ? "-" : fmt.tprintf("%d", x))
 		// Odin pads numbers with zeros when given a width: format first, then pad the string.
 		if nt > 1 do label = fmt.tprintf("%s %7s", label, fmt.tprintf("%+d", max(b[nt - 1], 0) - max(b[0], 0)))
 		label = fmt.tprintf("%s %7s", label, fmt.tprintf("%.1f%%", coverage(r, f)))
-		if target_only[f] do label = fmt.tprintf("%s  target-only IR", label)
+		if target_only[f] do label = fmt.tprintf("%s  unmatched IR", label)
 		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, f)
 	}
 }
@@ -256,3 +342,6 @@ function_name :: proc(r: ^format.Result, f: u32) -> string {
 	fn := r.functions[f]
 	return fn.demangled.len > 0 ? format.str(r, fn.demangled) : format.str(r, fn.name)
 }
+
+ORIGIN_COLOUR :: rl.Color{90, 170, 100, 255}
+DATA_COLOUR :: rl.Color{90, 94, 104, 255}
