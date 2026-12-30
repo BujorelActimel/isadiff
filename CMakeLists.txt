@@ -97,6 +97,12 @@ add_test(NAME attribute COMMAND bash ${CMAKE_SOURCE_DIR}/tests/attribute/run.sh
   $<TARGET_FILE:isadiff> $<TARGET_FILE:test_attribute> ${CMAKE_BINARY_DIR}/tests/attribute
   "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
 
+add_executable(test_accounting tests/accounting/test_accounting.cpp)
+target_link_libraries(test_accounting PRIVATE isadiff_core)
+add_test(NAME accounting COMMAND bash ${CMAKE_SOURCE_DIR}/tests/accounting/run.sh
+  $<TARGET_FILE:isadiff> $<TARGET_FILE:test_accounting> ${CMAKE_BINARY_DIR}/tests/accounting
+  "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
+
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
 add_test(NAME format COMMAND test_format ${CMAKE_SOURCE_DIR}/tests/format)

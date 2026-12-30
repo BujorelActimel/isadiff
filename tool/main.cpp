@@ -1,8 +1,9 @@
 // isadiff analysis tool.
 //
 //   isadiff --version
-//   isadiff build <config.json> [--out <dir>]
+//   isadiff build <config.json> [--out <dir>] [--strict]
 //   isadiff check --identity <config.json> [--out <dir>]
+//   isadiff check --accounting <config.json> [--out <dir>]
 
 #include "check.h"
 #include "driver.h"
@@ -17,8 +18,9 @@ using namespace isadiff;
 
 static int usage() {
   llvm::errs() << "usage: isadiff --version\n"
-                  "       isadiff build <config.json> [--out <dir>]\n"
-                  "       isadiff check --identity <config.json> [--out <dir>]\n";
+                  "       isadiff build <config.json> [--out <dir>] [--strict]\n"
+                  "       isadiff check --identity <config.json> [--out <dir>]\n"
+                  "       isadiff check --accounting <config.json> [--out <dir>]\n";
   return 2;
 }
 
@@ -26,9 +28,13 @@ static void print_error(const std::string &err) {
   llvm::errs() << err << (err.empty() || err.back() == '\n' ? "" : "\n");
 }
 
-// Loads the config (args[0]), applies --out, and compiles everything.
+struct Options {
+  bool strict = false; // build: accounting problems fail the build
+};
+
+// Loads the config (args[0]), applies the options, and compiles everything.
 // Returns 0 on success, else the exit code.
-static int build(const std::vector<std::string> &args, Build &b) {
+static int build(const std::vector<std::string> &args, Build &b, Options &opt) {
   if (args.empty())
     return usage();
   Config config;
@@ -36,6 +42,8 @@ static int build(const std::vector<std::string> &args, Build &b) {
   for (size_t i = 1; err.empty() && i < args.size(); ++i) {
     if (args[i] == "--out" && i + 1 < args.size())
       config.out_dir = args[++i];
+    else if (args[i] == "--strict")
+      opt.strict = true;
     else
       return usage();
   }
@@ -57,17 +65,24 @@ int main(int argc, char **argv) {
   if (args.empty())
     return usage();
   Build b;
+  Options opt;
   if (args[0] == "build") {
-    if (int rc = build({args.begin() + 1, args.end()}, b))
+    if (int rc = build({args.begin() + 1, args.end()}, b, opt))
       return rc;
     llvm::outs() << "compiled " << b.config.sources.size() << " source(s) for " << b.config.targets.size()
                  << " target(s) with " << b.clang_version << "\n";
+    // Every byte must be accounted for; a remainder is a bug in isadiff.
+    Report r = check_accounting(b, /*table=*/false);
+    if (!r.ok) {
+      llvm::errs() << (opt.strict ? "error: " : "warning: ") << r.text;
+      return opt.strict ? 1 : 0;
+    }
     return 0;
   }
-  if (args[0] == "check" && args.size() > 1 && args[1] == "--identity") {
-    if (int rc = build({args.begin() + 2, args.end()}, b))
+  if (args[0] == "check" && args.size() > 1 && (args[1] == "--identity" || args[1] == "--accounting")) {
+    if (int rc = build({args.begin() + 2, args.end()}, b, opt))
       return rc;
-    Report r = check_identity(b);
+    Report r = args[1] == "--identity" ? check_identity(b) : check_accounting(b, /*table=*/true);
     (r.ok ? llvm::outs() : llvm::errs()) << r.text;
     return r.ok ? 0 : 1;
   }

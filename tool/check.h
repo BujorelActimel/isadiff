@@ -1,6 +1,7 @@
 // Checks that instrumentation only observes.
 #pragma once
 
+#include "attribute.h"
 #include "disasm.h"
 #include "driver.h"
 #include "object.h"
@@ -24,6 +25,15 @@ struct Compared {
 // (contents, or size for NOBITS) and the size of every function and object.
 // `d` (optional) names the instruction where code differs; la/lb label a and b.
 Compared compare(const Object &a, const Object &b, const Disassembler *d, const std::string &la, const std::string &lb);
+
+// Accounting for one unit: per function, attributed + no-origin + data bytes
+// must equal the symbol's size; per code section, bytes outside functions
+// must be padding (zeros or nops). `what` names the unit in messages; with
+// `table`, every function gets a line (else only problems are listed).
+Report account(const UnitData &u, const std::string &what, bool table);
+
+// Accounting for every unit of a build.
+Report check_accounting(const Build &b, bool table);
 
 // Code identity: compiles every unit again without the pass plugin (same
 // flags otherwise) and compares every allocated section and every function

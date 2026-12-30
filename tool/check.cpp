@@ -200,4 +200,99 @@ Report check_identity(const Build &b) {
   return r;
 }
 
+Report account(const UnitData &u, const std::string &what, bool table) {
+  Report r;
+  const Machine &m = u.machine;
+  const Attribution &a = u.attr;
+  char line[256];
+  if (table) {
+    std::snprintf(line, sizeof line, "%s\n  %-32s %7s %10s %9s %6s %8s\n", what.c_str(), "function", "size",
+                  "attributed", "no-origin", "data", "coverage");
+    r.text += line;
+  }
+  for (const MFunction &f : m.functions) {
+    u64 attributed = 0, no_origin = 0, data = 0;
+    for (u32 i = f.first; i < f.first + f.count; ++i) {
+      const MInsn &in = m.insns[i];
+      (in.data ? data : a.ids[i] ? attributed : no_origin) += in.size;
+    }
+    bool ok = attributed + no_origin + data == f.size;
+    u64 code = attributed + no_origin;
+    if (table || !ok) {
+      std::snprintf(line, sizeof line, "  %-32s %7llu %10llu %9llu %6llu %7.1f%%%s\n", f.name.c_str(),
+                    (unsigned long long)f.size, (unsigned long long)attributed, (unsigned long long)no_origin,
+                    (unsigned long long)data, code ? 100.0 * attributed / code : 100.0,
+                    ok ? "" : "  MISMATCH: does not add up to the symbol size");
+      r.text += (table ? "" : what + ": ") + std::string(line + (table ? 0 : 2));
+    }
+    r.ok &= ok;
+  }
+
+  // Bytes of code sections outside every function must be padding.
+  for (u32 s = 0; s < u.obj.sections.size(); ++s) {
+    const Section &sec = u.obj.sections[s];
+    if (!sec.code || sec.data.empty())
+      continue;
+    std::vector<bool> owned(sec.data.size());
+    for (const MFunction &f : m.functions)
+      if (f.section == s)
+        for (u64 b = f.offset; b < f.offset + f.size && b < owned.size(); ++b)
+          owned[b] = true;
+    for (u64 b = 0; b < owned.size();) {
+      if (owned[b]) {
+        ++b;
+        continue;
+      }
+      u64 end = b;
+      while (end < owned.size() && !owned[end])
+        ++end;
+      // Padding: zero bytes or nops.
+      bool padding = true;
+      for (u64 p = b; p < end && padding;) {
+        llvm::ArrayRef<u8> bytes(reinterpret_cast<const u8 *>(sec.data.data()) + p, end - p);
+        if (bytes[0] == 0 && (p + 1 == end || bytes[1] == 0)) {
+          p += std::min<u64>(2, end - p);
+          continue;
+        }
+        Insn in = disassemble(u.dis, bytes, sec.addr + p);
+        padding = in.valid && (in.mnemonic == "nop" || in.mnemonic == "c.nop");
+        p += in.size;
+      }
+      if (!padding) {
+        std::snprintf(line, sizeof line, "%s: %s: %llu bytes at 0x%llx belong to no function\n", what.c_str(),
+                      sec.name.c_str(), (unsigned long long)(end - b), (unsigned long long)b);
+        r.text += line;
+        r.ok = false;
+      }
+      b = end;
+    }
+  }
+  for (const std::string &p : m.problems)
+    r.text += what + ": " + p + "\n", r.ok = false;
+  for (const std::string &p : a.problems)
+    r.text += what + ": " + p + "\n", r.ok = false;
+  return r;
+}
+
+Report check_accounting(const Build &b, bool table) {
+  Report r;
+  u64 functions = 0;
+  for (const Unit &u : b.units) {
+    std::string what = b.config.sources[u.source] + " (" + b.config.targets[u.target].name + ")";
+    UnitData d;
+    if (std::string err = load_unit(u.object, u.sidetable, d); !err.empty()) {
+      r.ok = false;
+      r.text += "error: " + what + ": " + err + "\n";
+      continue;
+    }
+    Report one = account(d, what, table);
+    r.ok &= one.ok;
+    r.text += one.text;
+    functions += d.machine.functions.size();
+  }
+  r.text += "accounting: " + std::to_string(functions) + " functions in " + std::to_string(b.units.size()) +
+            " objects " + (r.ok ? "add up exactly" : "have problems (see above)") + "\n";
+  return r;
+}
+
 } // namespace isadiff
