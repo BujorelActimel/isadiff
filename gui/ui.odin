@@ -204,8 +204,8 @@ inspector_body :: proc(st: ^State) {
 	if p.kind == .IR do first, count = r.ir_lines[l.ref].info_first, r.ir_lines[l.ref].info_count
 	if p.kind == .Machine do first, count = r.mc_lines[l.ref].info_first, r.mc_lines[l.ref].info_count
 	if count > 0 {
-		heading(ctx, "MORE")
-		for k in first ..< first + count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
+		heading(ctx, "FROM THE ANALYSIS")
+		for k in first ..< first + count do mu.text(ctx, fmt.tprintf("%s: %s", info_label(format.str(r, r.infos[k].label)), format.str(r, r.infos[k].value)))
 	}
 }
 
@@ -417,4 +417,19 @@ help_body :: proc(st: ^State) {
 		mu.label(ctx, k[0])
 		mu.text(ctx, k[1])
 	}
+}
+
+// Readable names for the result's info labels.
+info_label :: proc(label: string) -> string {
+	switch label {
+	case "MC": return "LLVM opcode"
+	case "MIR": return "MIR opcode (before emission)"
+	case "id": return "IR ID (in this target's IR)"
+	case "eliminated": return "why no code"
+	case "relaxed bytes": return "bytes saved by the linker"
+	case "removed": return "removed"
+	case "frame", "spill", "reload", "copy", "layout", "const-pool", "jump-table", "outlined", "padding", "constant", "dropped", "data":
+		return "detail"
+	}
+	return label
 }
