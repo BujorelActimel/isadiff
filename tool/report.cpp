@@ -56,6 +56,30 @@ std::string report_summary(const Result &r) {
   // Bytes per function and target (-1: absent on that target).
   size_t nt = r.targets.size();
 
+  // Linked images: bytes the linker saved per target (RISC-V relaxation), from
+  // the "relaxed bytes" detail on function labels.
+  {
+    std::string lines;
+    for (size_t t = 0; t < nt; ++t) {
+      long long saved = 0;
+      std::string fns;
+      for (const McLine &m : r.mc_lines) {
+        if (m.target != t || m.kind != MC_FUNCTION)
+          continue;
+        for (u32 k = m.info_first; k < m.info_first + m.info_count; ++k)
+          if (r.view(r.infos[k].label) == "relaxed bytes") {
+            long long n = std::atoll(view(r, r.infos[k].value).c_str());
+            saved += n;
+            fns += " " + view(r, m.text).substr(0, m.text.len - 1) + " " + std::to_string(n);
+          }
+      }
+      if (saved)
+        lines += "  " + view(r, r.targets[t].name) + ": " + std::to_string(saved) + " bytes (" + fns.substr(1) + ")\n";
+    }
+    if (!lines.empty())
+      add(out, "\nlinker relaxation, bytes saved against the objects:\n%s", lines.c_str());
+  }
+
   // Cross-target matching: IR instructions with code, and their machine
   // bytes, by the confidence of their group (target-only: no counterpart).
   if (nt > 1) {

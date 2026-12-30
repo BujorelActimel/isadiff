@@ -32,7 +32,14 @@ Compared compare(const Object &a, const Object &b, const Disassembler *d, const 
 // `table`, every function gets a line (else only problems are listed).
 Report account(const UnitData &u, const std::string &what, bool table);
 
-// Accounting for every unit of a build.
+// Bytes of code sections outside the functions of `m` must be padding (zero
+// bytes or nops).
+Report check_padding(const Object &obj, const Machine &m, const Disassembler &dis, const std::string &what);
+
+// Loads one unit of a build: from its object, or from the target's linked image.
+std::string load_build_unit(const Build &b, const Unit &u, UnitData &d);
+
+// Accounting for every unit of a build (and every linked image).
 Report check_accounting(const Build &b, bool table);
 
 // MIR linking: how many final instructions of every unit are linked to the

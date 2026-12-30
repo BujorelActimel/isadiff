@@ -228,9 +228,25 @@ Report account(const UnitData &u, const std::string &what, bool table) {
     r.ok &= ok;
   }
 
-  // Bytes of code sections outside every function must be padding.
-  for (u32 s = 0; s < u.obj.sections.size(); ++s) {
-    const Section &sec = u.obj.sections[s];
+  // In a linked image the unit's functions are only part of the code: the
+  // image as a whole is checked once (check_accounting).
+  if (!u.linked) {
+    Report p = check_padding(u.obj, m, u.dis, what);
+    r.ok &= p.ok;
+    r.text += p.text;
+  }
+  for (const std::string &p : m.problems)
+    r.text += what + ": " + p + "\n", r.ok = false;
+  for (const std::string &p : a.problems)
+    r.text += what + ": " + p + "\n", r.ok = false;
+  return r;
+}
+
+Report check_padding(const Object &obj, const Machine &m, const Disassembler &dis, const std::string &what) {
+  Report r;
+  char line[256];
+  for (u32 s = 0; s < obj.sections.size(); ++s) {
+    const Section &sec = obj.sections[s];
     if (!sec.code || sec.data.empty())
       continue;
     std::vector<bool> owned(sec.data.size());
@@ -250,11 +266,12 @@ Report account(const UnitData &u, const std::string &what, bool table) {
       bool padding = true;
       for (u64 p = b; p < end && padding;) {
         llvm::ArrayRef<u8> bytes(reinterpret_cast<const u8 *>(sec.data.data()) + p, end - p);
-        if (bytes[0] == 0 && (p + 1 == end || bytes[1] == 0)) {
+        // Zero bytes, or the linker's fill between functions (lld: 0xd4 on Arm, 0xcc on x86).
+        if ((bytes[0] == 0 || bytes[0] == 0xd4 || bytes[0] == 0xcc) && (p + 1 == end || bytes[1] == bytes[0])) {
           p += std::min<u64>(2, end - p);
           continue;
         }
-        Insn in = disassemble(u.dis, bytes, sec.addr + p);
+        Insn in = disassemble(dis, bytes, sec.addr + p);
         padding = in.valid && (in.mnemonic == "nop" || in.mnemonic == "c.nop");
         p += in.size;
       }
@@ -267,11 +284,13 @@ Report account(const UnitData &u, const std::string &what, bool table) {
       b = end;
     }
   }
-  for (const std::string &p : m.problems)
-    r.text += what + ": " + p + "\n", r.ok = false;
-  for (const std::string &p : a.problems)
-    r.text += what + ": " + p + "\n", r.ok = false;
   return r;
+}
+
+std::string load_build_unit(const Build &b, const Unit &u, UnitData &d) {
+  if (u.target < b.images.size() && !b.images[u.target].empty())
+    return load_unit_linked(b.images[u.target], u.object, u.sidetable, u.mir, d);
+  return load_unit(u.object, u.sidetable, d, u.mir);
 }
 
 Report check_mir(const Build &b) {
@@ -280,7 +299,7 @@ Report check_mir(const Build &b) {
   for (const Unit &u : b.units) {
     std::string what = b.config.sources[u.source] + " (" + b.config.targets[u.target].name + ")";
     UnitData d;
-    if (std::string err = load_unit(u.object, u.sidetable, d, u.mir); !err.empty()) {
+    if (std::string err = load_build_unit(b, u, d); !err.empty()) {
       r.ok = false;
       r.text += "error: " + what + ": " + err + "\n";
       continue;
@@ -303,7 +322,7 @@ Report check_accounting(const Build &b, bool table) {
   for (const Unit &u : b.units) {
     std::string what = b.config.sources[u.source] + " (" + b.config.targets[u.target].name + ")";
     UnitData d;
-    if (std::string err = load_unit(u.object, u.sidetable, d, u.mir); !err.empty()) {
+    if (std::string err = load_build_unit(b, u, d); !err.empty()) {
       r.ok = false;
       r.text += "error: " + what + ": " + err + "\n";
       continue;
@@ -312,6 +331,21 @@ Report check_accounting(const Build &b, bool table) {
     r.ok &= one.ok;
     r.text += one.text;
     functions += d.machine.functions.size();
+  }
+  // Linked images: every byte of code outside all functions must be padding.
+  for (u32 t = 0; t < b.images.size(); ++t) {
+    if (b.images[t].empty())
+      continue;
+    UnitData d; // the image, disassembled whole, with a unit's target settings
+    const Unit *first = nullptr;
+    for (const Unit &u : b.units)
+      if (u.target == t && !first)
+        first = &u;
+    if (!first || !load_unit(b.images[t], first->sidetable, d, first->mir).empty())
+      continue;
+    Report p = check_padding(d.obj, d.machine, d.dis, b.images[t]);
+    r.ok &= p.ok;
+    r.text += p.text;
   }
   r.text += "accounting: " + std::to_string(functions) + " functions in " + std::to_string(b.units.size()) +
             " objects " + (r.ok ? "add up exactly" : "have problems (see above)") + "\n";

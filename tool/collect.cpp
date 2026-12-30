@@ -1,6 +1,7 @@
 #include "collect.h"
 
 #include "attribute.h"
+#include "check.h"
 #include "match.h"
 
 #include "llvm/Support/MemoryBuffer.h"
@@ -122,7 +123,12 @@ struct Collector {
           r.ir_lines.push_back(l);
           return u32(r.ir_lines.size() - 1);
         };
-        line(IR_FUNCTION, sf.header);
+        u32 header = line(IR_FUNCTION, sf.header);
+        if (u.linked && std::binary_search(u.removed.begin(), u.removed.end(), name)) {
+          r.ir_lines[header].info_first = u32(r.infos.size());
+          info("removed", "the linker dropped this function (no code in the image)");
+          r.ir_lines[header].info_count = 1;
+        }
         u32 block = NONE;
         for (u32 id = 1; id <= u.st.insts.size(); ++id) {
           const STInst &in = u.st.insts[id - 1];
@@ -164,6 +170,12 @@ struct Collector {
         const Section &sec = u.obj.sections[mf.section];
         McLine label;
         label.target = target, label.function = ft.function, label.kind = MC_FUNCTION, label.text = r.str(name + ":");
+        // Linked image: bytes the linker saved (RISC-V relaxation), against the object.
+        if (u.linked && it->second < u.relaxed.size() && u.relaxed[it->second] != 0) {
+          label.info_first = u32(r.infos.size());
+          info("relaxed bytes", std::to_string(u.relaxed[it->second]));
+          label.info_count = 1;
+        }
         r.mc_lines.push_back(label);
         for (u32 i = mf.first; i < mf.first + mf.count; ++i) {
           const MInsn &in = u.machine.insns[i];
@@ -337,7 +349,7 @@ std::string collect(const Build &b, Result &r) {
   for (const Unit &u : b.units) {
     // UnitData is large and holds the object's memory: one at a time.
     auto d = std::make_unique<UnitData>();
-    if (std::string err = load_unit(u.object, u.sidetable, *d, u.mir); !err.empty())
+    if (std::string err = load_build_unit(b, u, *d); !err.empty())
       return u.object + ": " + err;
     Target &t = r.targets[u.target];
     if (t.triple.len == 0) {

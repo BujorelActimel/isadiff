@@ -239,6 +239,65 @@ std::string load_unit(const std::string &object, const std::string &sidetable, U
   return "";
 }
 
+std::string load_unit_linked(const std::string &image, const std::string &object, const std::string &sidetable,
+                             const std::string &mir, UnitData &u) {
+  u.linked = true;
+  Object own; // the unit's object: which functions are its, and their sizes before linking
+  std::string err = load_object(object, own);
+  if (err.empty())
+    err = load_object(image, u.obj);
+  if (err.empty())
+    err = load_sidetable(sidetable, u.st);
+  if (err.empty())
+    err = load_lines(u.obj, u.lines);
+  if (err.empty() && !mir.empty())
+    err = load_mir(mir, u.mir);
+  if (!err.empty())
+    return err;
+  std::string triple = u.mir.triple.empty() ? u.st.triple : u.mir.triple;
+  std::string cpu = u.mir.triple.empty() ? (u.st.functions.empty() ? "" : u.st.functions[0].cpu) : u.mir.cpu;
+  std::string features =
+      u.mir.triple.empty() ? (u.st.functions.empty() ? "" : u.st.functions[0].features) : u.mir.features;
+  if (err = make_disassembler(triple, cpu, features, u.dis); !err.empty())
+    return err;
+
+  std::unordered_map<std::string, u64> own_size; // function -> size in the object
+  for (const Symbol &s : own.symbols)
+    if (s.type == SYM_FUNC && s.section != NONE && s.size)
+      own_size[s.name] = s.size;
+  // This unit's rows name its source in the stamped file's directory.
+  std::string mine = u.st.source_filename + "/isadiff-ids";
+  Machine all;
+  disassemble_functions(u.obj, u.dis, all);
+  for (const MFunction &f : all.functions) {
+    auto it = own_size.find(f.name);
+    if (it == own_size.end())
+      continue;
+    // A static function with the same name in another unit: check the line table.
+    u32 row = row_for(u.lines, f.section, f.offset);
+    if (row != NONE && u.lines.rows[row].file != NONE &&
+        !llvm::StringRef(u.lines.files[u.lines.rows[row].file]).ends_with(mine))
+      continue;
+    MFunction g = f;
+    g.first = u32(u.machine.insns.size());
+    for (u32 i = f.first; i < f.first + f.count; ++i) {
+      MInsn in = all.insns[i];
+      in.function = u32(u.machine.functions.size());
+      u.machine.insns.push_back(std::move(in));
+    }
+    u.machine.functions.push_back(g);
+    u.relaxed.push_back(int(it->second) - int(f.size));
+    own_size.erase(it);
+  }
+  for (const auto &[name, size] : own_size)
+    u.removed.push_back(name);
+  std::sort(u.removed.begin(), u.removed.end());
+  attribute(u.obj, u.lines, u.machine, u.st, u.attr);
+  if (!mir.empty())
+    link_mir(u.machine, u.attr, u.mir, u.links);
+  return "";
+}
+
 std::string loc_string(const SideTable &st, int loc) {
   if (loc < 0)
     return "";

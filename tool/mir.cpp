@@ -310,7 +310,13 @@ void link_mir(const Machine &m, const Attribution &a, const Mir &mir, MirLinks &
           bytes += m.insns[k].size, out.inst[k] = mi;
         continue;
       }
-      for (u32 n = expansion(in.opcode); n > 0 && k < end; --n, ++k)
+      // A pseudo covers up to its expansion; the linker may have relaxed it
+      // (RISC-V auipc + jalr -> jal), so later halves must be the jump itself.
+      u32 first = k;
+      out.inst[k++] = mi;
+      for (u32 n = expansion(in.opcode); n > 1 && k < end && !m.insns[k].data && a.ids[k] == a.ids[first] &&
+                                          m.insns[k].mnemonic.size() > 0 && m.insns[k].mnemonic[0] == 'j';
+           --n, ++k)
         out.inst[k] = mi;
     }
     for (; k < end; ++k) // left over: padding, or not explained by MIR

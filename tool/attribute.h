@@ -47,6 +47,11 @@ struct UnitData {
   Attribution attr;
   Mir mir;        // empty if the unit has no MIR file
   MirLinks links; // machine instruction -> MIR instruction
+  // Linked images (#32): `obj` and `lines` are the image's, `machine` holds
+  // only this unit's functions.
+  bool linked = false;
+  std::vector<int> relaxed;          // per machine function: bytes the linker saved (object size - image size)
+  std::vector<std::string> removed;  // functions of the object the linker dropped
 };
 
 // Why a machine instruction has no IR origin, from the MIR it came from
@@ -65,6 +70,12 @@ std::vector<Origin> classify_origins(const UnitData &u);
 // Returns "" on success, else an error.
 std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &out,
                       const std::string &mir = "");
+
+// The same for one unit inside a linked image: its functions are those of its
+// object (found in the image by name, and for same-named statics by the
+// line table naming the unit's source), attributed with its side table.
+std::string load_unit_linked(const std::string &image, const std::string &object, const std::string &sidetable,
+                             const std::string &mir, UnitData &out);
 
 // "file:line:col" of a side-table location (with the file's name only), or "".
 std::string loc_string(const SideTable &st, int loc);
