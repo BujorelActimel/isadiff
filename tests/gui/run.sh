@@ -55,5 +55,12 @@ run brackets add "wait 3" "key ]" "wait 1" "key ]" "wait 1" "dump" "key [" "wait
 expect brackets "^function: rotate$"
 expect brackets "^function: shift_fold$"
 
+# Every function, one after the other (the number of panes changes between
+# shared and per-target IR: #43).
+steps=()
+for i in $(seq 20); do steps+=("key ]" "move 400 $((100 + i * 10))"); done
+run all add "wait 3" "${steps[@]}" "dump" "quit" > /dev/null
+expect all "^function: OUTLINED_FUNCTION_0$"
+
 [ $fail -eq 0 ] && echo ok
 exit $fail

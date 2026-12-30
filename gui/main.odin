@@ -213,6 +213,7 @@ main :: proc() {
 	st.hover_group = format.NONE
 	st.show_picker = true
 	err: string
+	load_start := time.tick_now()
 	st.result, err = format.load(os.args[1])
 
 	rl.SetTraceLogLevel(.WARNING)
@@ -248,6 +249,7 @@ main :: proc() {
 		}
 	}
 	st.show_summary = start_summary
+	load_ms := time.duration_milliseconds(time.tick_since(load_start)) // includes opening the window
 	frames: [dynamic]f64
 	for !rl.WindowShouldClose() {
 		start := time.tick_now()
@@ -267,13 +269,7 @@ main :: proc() {
 		}
 		side := st.show_picker || st.show_inspector ? f32(SIDE_W) : 0
 		panes_w := w - side
-		vis := visible(st)
-		sum: f32 = 0
-		for i in vis do sum += st.fracs[i]
-		x: f32 = 0
-		for &p in st.panes do p.w = 0
-		for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
-		if st.panes[st.anchor].hidden do st.anchor = vis[0]
+		vis, sum := layout(st, panes_w)
 
 		mouse := inp.mouse
 		over_ui := st.mu.hover_root != nil || mouse.x >= panes_w
@@ -340,7 +336,7 @@ main :: proc() {
 			if key_pressed(.U) do jump(st, 1, proc(l: Line) -> bool {return l.group == format.NONE && l.reason != .None})
 			if key_pressed(.ESCAPE) {st.selected_pane = nil; st.selected_line = -1; st.selected_group = format.NONE}
 		}
-		if bench {
+		if bench && !scripted {
 			a := &st.panes[len(st.panes) - 1]
 			st.anchor = len(st.panes) - 1
 			a.scroll = f32(int(a.scroll + 3) % max(1, len(a.lines)))
@@ -353,6 +349,7 @@ main :: proc() {
 		if st.show_summary do summary_window(st, {60, 60, i32(min(1000, panes_w - 120)), i32(h - 140)})
 		mu.end(&st.mu)
 
+		vis, sum = layout(st, panes_w) // the function or the panes may have changed this frame
 		rl.BeginDrawing()
 		rl.ClearBackground(BG)
 		for i in vis do draw_pane(st, &st.panes[i], h)
@@ -401,6 +398,7 @@ main :: proc() {
 		free_all(context.temp_allocator)
 
 		append(&frames, time.duration_milliseconds(time.tick_since(start)))
+		if frames[len(frames) - 1] > 10 && os.get_env("ISADIFF_TIMING", context.temp_allocator) != "" do fmt.eprintf("slow frame %d: %.1f ms (script line %d)\n", len(frames), frames[len(frames) - 1], script.at)
 		if scripted && script.screenshot != "" {rl.TakeScreenshot(fmt.ctprintf("%s", script.screenshot)); script.screenshot = ""}
 		if scripted && script.dump {dump_state(st); script.dump = false}
 		if scripted && script.quit do break
@@ -408,16 +406,17 @@ main :: proc() {
 			rl.TakeScreenshot(fmt.ctprintf("%s", screenshot))
 			if !bench do break
 		}
-		if bench && len(frames) >= 600 do break
+		if bench && !scripted && len(frames) >= 600 do break
 	}
 	if bench {
-		slice.sort(frames[1:])
+		warm := frames[min(5, len(frames)):] // the first frames warm up the window and the font
+		slice.sort(warm)
 		sum := 0.0
-		for f in frames[1:] do sum += f
+		for f in warm do sum += f
 		lines := 0
 		for p in st.panes do lines = max(lines, len(p.lines))
-		fmt.printf("%d panes, up to %d lines: frame avg %.2f ms, p99 %.2f ms\n", len(st.panes), lines,
-			sum / f64(len(frames) - 1), frames[1:][(len(frames) - 1) * 99 / 100])
+		fmt.printf("%d panes, up to %d lines: frame avg %.2f ms, p99 %.2f ms (load %.0f ms)\n", len(st.panes), lines,
+			sum / f64(max(1, len(warm))), len(warm) > 0 ? warm[(len(warm) - 1) * 99 / 100] : 0, load_ms)
 	}
 }
 
@@ -466,4 +465,15 @@ dump_state :: proc(st: ^State) {
 	}
 	if st.selected_group != format.NONE do fmt.printf("selected group: %d\n", st.selected_group)
 	fmt.printf("windows:%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "")
+}
+
+// Places the visible panes side by side; returns them and their total weight.
+layout :: proc(st: ^State, panes_w: f32) -> (vis: []int, sum: f32) {
+	vis = visible(st)
+	for i in vis do sum += st.fracs[i]
+	x: f32 = 0
+	for &p in st.panes do p.w = 0
+	for i in vis {p := &st.panes[i]; p.x = x; p.w = st.fracs[i] / sum * panes_w; x += p.w}
+	if st.anchor >= len(st.panes) || st.panes[st.anchor].hidden do st.anchor = vis[0]
+	return
 }
