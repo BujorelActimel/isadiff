@@ -25,7 +25,7 @@ HEADER_H :: 40
 FOOTER_H :: 24
 SIDE_W :: 400
 
-HELP :: "[ ] previous/next function   f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
+HELP :: "h help   [ ] previous/next function   f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
 
 State :: struct {
 	result:           format.Result,
@@ -44,6 +44,7 @@ State :: struct {
 	show_picker:      bool,
 	show_inspector:   bool,
 	show_summary:     bool,
+	show_help:        bool,
 	connectors:       bool,
 	search:           [64]u8,
 	search_len:       int,
@@ -224,6 +225,10 @@ main :: proc() {
 	rl.SetConfigFlags({.WINDOW_HIGHDPI, .WINDOW_RESIZABLE, .MSAA_4X_HINT})
 	if !bench do rl.SetConfigFlags({.VSYNC_HINT})
 	rl.InitWindow(1600, 1000, "isadiff")
+	if !rl.IsWindowReady() {
+		fmt.eprintln("isadiff-gui: cannot open a window (no display?)")
+		os.exit(3)
+	}
 	defer rl.CloseWindow()
 	dpi = rl.GetWindowScaleDPI().x
 	fonts := [?]cstring{"/System/Library/Fonts/SFNSMono.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"}
@@ -333,6 +338,7 @@ main :: proc() {
 			if key_pressed(.F) || key_pressed(.SLASH) do st.show_picker = !st.show_picker
 			if key_pressed(.I) do st.show_inspector = !st.show_inspector
 			if key_pressed(.S) do st.show_summary = !st.show_summary
+			if key_pressed(.H) || key_pressed(.F1) do st.show_help = !st.show_help
 			if key_pressed(.C) do st.connectors = !st.connectors
 			if key_pressed(.RIGHT_BRACKET) && int(st.function) + 1 < len(st.result.functions) {go_to_function(st, st.function + 1); st.picker_follow = true}
 			if key_pressed(.LEFT_BRACKET) && st.function > 0 {go_to_function(st, st.function - 1); st.picker_follow = true}
@@ -352,6 +358,7 @@ main :: proc() {
 		if st.show_picker do picker_window(st, {i32(panes_w), 0, SIDE_W, i32(st.show_inspector ? h * 0.55 : h)})
 		if st.show_inspector do inspector_window(st, {i32(panes_w), i32(st.show_picker ? h * 0.55 : 0), SIDE_W, i32(st.show_picker ? h * 0.45 : h)})
 		if st.show_summary do summary_window(st, {60, 60, i32(min(1000, panes_w - 120)), i32(h - 140)})
+		if st.show_help do help_window(st, {i32(max(20, panes_w / 2 - 420)), 40, i32(min(840, panes_w - 40)), i32(h - 100)})
 		mu.end(&st.mu)
 
 		vis, sum = layout(st, panes_w) // the function or the panes may have changed this frame
@@ -473,7 +480,7 @@ dump_state :: proc(st: ^State) {
 		for l in p.lines do if l.jump != 0 do n += 1
 		if n > 0 do fmt.printf("jumps: %s: %d\n", p.title, n)
 	}
-	fmt.printf("windows:%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "")
+	fmt.printf("windows:%s%s%s%s\n", st.show_picker ? " functions" : "", st.show_inspector ? " details" : "", st.show_summary ? " summary" : "", st.show_help ? " help" : "")
 }
 
 // Places the visible panes side by side; returns them and their total weight.

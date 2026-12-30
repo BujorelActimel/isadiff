@@ -19,6 +19,7 @@ run() { # run <name> <function> <script lines...>
   name=$1 fn=$2; shift 2
   printf '%s\n' "$@" > "$work/$name.txt"
   "$gui" "$work/out/result.isadiff" --function "$fn" --script "$work/$name.txt" 2> "$work/$name.log" | tee "$work/$name.out"
+  [ "${PIPESTATUS[0]}" = 3 ] && { echo "no display: skipped"; exit 77; }
 }
 expect() { # expect <name> <grep pattern>: the dump must contain it
   grep -qE -- "$2" "$work/$1.out" || { echo "FAIL: $1: no '$2' in:"; sed 's/^/    /' "$work/$1.out"; fail=1; }
