@@ -19,7 +19,7 @@ using u64 = uint64_t;
 constexpr u32 NONE = 0xFFFFFFFF; // "no reference"
 
 constexpr u16 FORMAT_MAJOR = 0;
-constexpr u16 FORMAT_MINOR = 1;
+constexpr u16 FORMAT_MINOR = 2;
 
 // A string (or raw bytes) in the string blob.
 struct Str {
@@ -32,7 +32,7 @@ enum IrState : u32 { STATE_CODE, STATE_FOLDED, STATE_ELIMINATED, STATE_TARGET_ON
 enum McKind : u32 { MC_FUNCTION, MC_CODE, MC_DATA, MC_KIND_COUNT };
 enum Class : u32 { CLASS_OTHER, CLASS_LOAD, CLASS_STORE, CLASS_BRANCH, CLASS_CALL, CLASS_RET, CLASS_ALU, CLASS_MUL, CLASS_DIV, CLASS_MOVE, CLASS_COMPARE, CLASS_COUNT };
 // Why a machine line has no group. REASON_NONE: it has one.
-enum Reason : u32 { REASON_NONE, REASON_FRAME, REASON_SPILL, REASON_RELOAD, REASON_COPY, REASON_LAYOUT, REASON_CONST_POOL, REASON_JUMP_TABLE, REASON_TARGET_ONLY, REASON_UNKNOWN, REASON_COUNT };
+enum Reason : u32 { REASON_NONE, REASON_FRAME, REASON_SPILL, REASON_RELOAD, REASON_COPY, REASON_LAYOUT, REASON_CONST_POOL, REASON_JUMP_TABLE, REASON_TARGET_ONLY, REASON_UNKNOWN, REASON_OUTLINED, REASON_PADDING, REASON_CONSTANT, REASON_DROPPED, REASON_COUNT };
 enum GroupKind : u32 { GROUP_1_1, GROUP_1_N, GROUP_N_1, GROUP_N_M, GROUP_KIND_COUNT };
 enum Confidence : u32 { CONF_EXACT, CONF_STRUCTURAL, CONF_LOCATION, CONF_BLOCK, CONF_COUNT };
 
@@ -114,13 +114,13 @@ struct Info {
 };
 
 static_assert(sizeof(Str) == 8);
-static_assert(sizeof(Bytes) == 52);
+static_assert(sizeof(Bytes) == 68);
 static_assert(sizeof(Meta) == 24);
-static_assert(sizeof(Target) == 100);
+static_assert(sizeof(Target) == 116);
 static_assert(sizeof(File) == 16);
 static_assert(sizeof(Loc) == 16);
 static_assert(sizeof(Function) == 8);
-static_assert(sizeof(FuncTarget) == 76);
+static_assert(sizeof(FuncTarget) == 92);
 static_assert(sizeof(IrLine) == 48);
 static_assert(sizeof(McLine) == 64);
 static_assert(sizeof(Group) == 16);

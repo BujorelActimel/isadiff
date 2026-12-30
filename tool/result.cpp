@@ -9,7 +9,7 @@ const char *const IR_KIND_NAMES[] = {"function", "block", "inst", "end"};
 const char *const STATE_NAMES[] = {"code", "folded", "eliminated", "target-only", "none"};
 const char *const MC_KIND_NAMES[] = {"function", "code", "data"};
 const char *const CLASS_NAMES[] = {"other", "load", "store", "branch", "call", "ret", "alu", "mul", "div", "move", "compare"};
-const char *const REASON_NAMES[] = {"none", "frame", "spill", "reload", "copy", "layout", "const-pool", "jump-table", "target-only", "unknown"};
+const char *const REASON_NAMES[] = {"none", "frame", "spill", "reload", "copy", "layout", "const-pool", "jump-table", "target-only", "unknown", "outlined", "padding", "constant", "dropped"};
 const char *const GROUP_KIND_NAMES[] = {"1:1", "1:n", "n:1", "n:m"};
 const char *const CONF_NAMES[] = {"exact", "structural", "location", "block"};
 

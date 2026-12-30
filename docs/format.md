@@ -9,7 +9,7 @@
 
 Both carry the same facts. They describe **what to draw** (panes' lines, match groups, reasons, inspector details, byte counts), not how it was computed: side tables, relocations, MIR and line-table rows stay inside the analysis.
 
-Version: **0.1**. The C++ definitions are in `tool/result.h`, the Odin ones in `gui/format/format.odin`. Example files: `tests/format/tiny.isadiff` and `tests/format/tiny.isadiff.jsonl`.
+Version: **0.2** (0.2 added the reasons `outlined`, `padding`, `constant`, `dropped`). The C++ definitions are in `tool/result.h`, the Odin ones in `gui/format/format.odin`. Example files: `tests/format/tiny.isadiff` and `tests/format/tiny.isadiff.jsonl`.
 
 ## Concepts
 
@@ -27,7 +27,7 @@ Version: **0.1**. The C++ definitions are in `tool/result.h`, the Odin ones in `
 |---|---|
 | mode | `per-target-ir` (each target compiled from source), `same-ir` (one optimized IR fed to every back end; shown with a warning) |
 | IR state | `code` (has machine code on this target), `folded` (no code of its own; it is part of the instructions listed in `folded_into`, e.g. a shift folded into Arm's shifted operand), `eliminated` (no code and no user with code), `target-only` (no counterpart on other targets), `none` (not an instruction) |
-| reason | `none` (the line has a group), `frame` (prologue/epilogue), `spill`, `reload`, `copy` (register move from a COPY), `layout` (branch added by block placement), `const-pool`, `jump-table`, `target-only`, `unknown` |
+| reason | `none` (the line has a group), `frame`, `spill`, `reload`, `copy`, `layout`, `const-pool`, `jump-table`, `target-only`, `unknown`, `outlined`, `padding`, `constant`, `dropped` (in this order, as numbers 0–13; see `docs/attribution.md` for when each applies) |
 | class | `other`, `load`, `store`, `branch`, `call`, `ret`, `alu`, `mul`, `div`, `move`, `compare` |
 | group kind | `1:1`, `1:n`, `n:1`, `n:m` |
 | confidence | `exact`, `structural`, `location`, `block` |
@@ -69,7 +69,7 @@ Each section is an array of `count` records of `record_size` bytes. References a
 | `INFO` | Info | label, value: str (free-form details for the inspector, e.g. `MIR: ADDI`) |
 | `STRS` | u8 | the string blob |
 
-`Bytes` is `total, attributed, data: u32; by_reason: u32[10]` (indexed by reason).
+`Bytes` is `total, attributed, data: u32; by_reason: u32[14]` (indexed by reason).
 
 `addr` is the offset within the function's section for object files, or the address for linked images. `colour_key` is stable across runs so colours don't shuffle; the renderer maps it to a palette.
 

@@ -64,6 +64,10 @@ Reason :: enum u32 {
 	Jump_Table,
 	Target_Only,
 	Unknown,
+	Outlined, // moved into an OUTLINED_FUNCTION_* by the machine outliner (which drops IR locations)
+	Padding,  // alignment padding added by the assembler
+	Constant, // a constant materialized once, used by several instructions
+	Dropped,  // computation whose IR location a codegen pass dropped (its IR block is known)
 }
 Group_Kind :: enum u32 {
 	One_One,
@@ -152,13 +156,13 @@ Info :: struct {
 }
 
 #assert(size_of(Str) == 8)
-#assert(size_of(Bytes) == 52)
+#assert(size_of(Bytes) == 68)
 #assert(size_of(Meta) == 24)
-#assert(size_of(Target) == 100)
+#assert(size_of(Target) == 116)
 #assert(size_of(File) == 16)
 #assert(size_of(Loc) == 16)
 #assert(size_of(Function) == 8)
-#assert(size_of(Func_Target) == 76)
+#assert(size_of(Func_Target) == 92)
 #assert(size_of(Ir_Line) == 48)
 #assert(size_of(Mc_Line) == 64)
 #assert(size_of(Group) == 16)
