@@ -2,7 +2,7 @@
 // panes of source, IR and machine code per target, coloured and scrolled
 // together by match group.
 //
-//   isadiff-gui <result.isadiff> [--function <name>] [--summary] [--bench] [--screenshot <file.png>] [--script <file>]
+//   isadiff-gui <result.isadiff> [--group <n>] [--function <name>] [--summary] [--bench] [--screenshot <file.png>] [--script <file>]
 //
 // Keys: [ ] previous / next function, f functions, i details, s summary, c connectors, n / p next /
 // previous group, u next code without an IR origin, arrows / page up / page
@@ -14,6 +14,7 @@ import "core:math"
 import vmem "core:mem/virtual"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 import mu "vendor:microui"
@@ -203,6 +204,7 @@ main :: proc() {
 	}
 	bench := false
 	screenshot, start_function := "", ""
+	start_group := -1
 	script: Script
 	scripted := false
 	start_summary := false
@@ -211,6 +213,7 @@ main :: proc() {
 		if a == "--screenshot" && i + 3 < len(os.args) do screenshot = os.args[i + 3]
 		if a == "--function" && i + 3 < len(os.args) do start_function = os.args[i + 3]
 		if a == "--summary" do start_summary = true
+		if a == "--group" && i + 3 < len(os.args) do start_group, _ = strconv.parse_int(os.args[i + 3])
 		if a == "--script" && i + 3 < len(os.args) {
 			ok: bool
 			script, ok = load_script(os.args[i + 3])
@@ -262,6 +265,13 @@ main :: proc() {
 				select_ref(st, .Machine, int(m.target), u32(mi))
 				break
 			}
+		}
+	}
+	// --group N: open on that piece (its function, its first machine instruction).
+	if start_group >= 0 && err == "" {
+		for m, mi in st.result.mc_lines do if int(m.group) == start_group && m.kind == .Code {
+			select_ref(st, .Machine, int(m.target), u32(mi))
+			break
 		}
 	}
 	st.show_summary = start_summary

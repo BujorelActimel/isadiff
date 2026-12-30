@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp tool/corpus.cpp tool/mir.cpp tool/match.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp tool/corpus.cpp tool/mir.cpp tool/match.cpp tool/gap.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 get_filename_component(ISADIFF_LLVM_PREFIX "${LLVM_TOOLS_BINARY_DIR}/.." ABSOLUTE)
 target_compile_definitions(isadiff_core PUBLIC ISADIFF_VERSION="${PROJECT_VERSION}" ISADIFF_LLVM_PREFIX="${ISADIFF_LLVM_PREFIX}")

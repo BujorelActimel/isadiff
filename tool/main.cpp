@@ -6,6 +6,7 @@
 //   isadiff check --identity <config.json> [--out <dir>]
 //   isadiff check --accounting <config.json> [--out <dir>]
 //   isadiff report <result.isadiff> [--function <name>]
+//   isadiff gap <result.isadiff>... [--top N] [--json out.jsonl]   (the byte gap between two targets, in patterns)
 //   isadiff test <corpus dir> [--out <dir>]
 
 #include "check.h"
@@ -13,6 +14,7 @@
 #include "corpus.h"
 #include "report.h"
 #include "driver.h"
+#include "gap.h"
 
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
@@ -33,6 +35,7 @@ static int usage() {
                   "       isadiff check --identity <config.json> [--out <dir>]\n"
                   "       isadiff check --accounting <config.json> [--out <dir>]\n"
                   "       isadiff report <result.isadiff> [--function <name>]\n"
+                  "       isadiff gap <result.isadiff>... [--top N] [--json out.jsonl]\n"
                   "       isadiff test <corpus dir> [--out <dir>]\n";
   return 2;
 }
@@ -165,6 +168,27 @@ int main(int argc, char **argv) {
     if (!acc.ok)
       llvm::errs() << "accounting: " << acc.text;
     return t.ok && acc.ok ? 0 : 1;
+  }
+  if (args[0] == "gap" && args.size() >= 2) {
+    // The byte gap between the first and the last target, split into patterns (#71).
+    GapOptions g;
+    std::vector<std::string> paths;
+    for (size_t i = 1; i < args.size(); ++i) {
+      if (args[i] == "--top" && i + 1 < args.size())
+        g.top = std::stoul(args[++i]);
+      else if (args[i] == "--json" && i + 1 < args.size())
+        g.json = args[++i];
+      else
+        paths.push_back(args[i]);
+    }
+    std::string err;
+    std::string text = gap_report(paths, g, err);
+    if (!err.empty()) {
+      print_error("error: " + err);
+      return 1;
+    }
+    llvm::outs() << text;
+    return 0;
   }
   if (args[0] == "report" && args.size() >= 2) {
     auto buf = llvm::MemoryBuffer::getFile(args[1]);
