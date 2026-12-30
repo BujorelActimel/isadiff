@@ -55,6 +55,34 @@ std::string report_summary(const Result &r) {
   // Bytes per function and target (-1: absent on that target).
   size_t nt = r.targets.size();
 
+  // Cross-target matching: IR instructions with code, and their machine
+  // bytes, by the confidence of their group (target-only: no counterpart).
+  if (nt > 1) {
+    add(out, "\nmatching (IR instructions with code / their bytes):\n");
+    for (size_t t = 0; t < nt; ++t) {
+      u32 insts[CONF_COUNT + 1] = {}, bytes[CONF_COUNT + 1] = {};
+      std::vector<u32> line_bytes(r.ir_lines.size());
+      for (const McLine &m : r.mc_lines)
+        if (m.target == t && m.kind == MC_CODE && m.group != NONE && m.ir != NONE)
+          line_bytes[m.ir] += m.size;
+      for (u32 i = 0; i < r.ir_lines.size(); ++i) {
+        const IrLine &l = r.ir_lines[i];
+        if (l.target != t || l.kind != IR_INST || (l.state != STATE_CODE && l.state != STATE_TARGET_ONLY))
+          continue;
+        u32 k = l.state == STATE_TARGET_ONLY ? CONF_COUNT : r.groups[l.group].confidence;
+        ++insts[k], bytes[k] += line_bytes[i];
+      }
+      u32 all = 0, all_bytes = 0;
+      for (u32 k = 0; k <= CONF_COUNT; ++k)
+        all += insts[k], all_bytes += bytes[k];
+      add(out, "  %-8s", view(r, r.targets[t].name).c_str());
+      for (u32 k = 0; k <= CONF_COUNT; ++k)
+        add(out, "  %s %u/%u (%.1f%%)", k == CONF_COUNT ? "target-only" : CONF_NAMES[k], insts[k], bytes[k],
+            all_bytes ? 100.0 * bytes[k] / all_bytes : 0.0);
+      add(out, "\n");
+    }
+  }
+
   // Same IR: groups are IR instructions; how many with code on the first
   // target also have code on each other target.
   if (r.meta.mode == MODE_SAME_IR && nt > 1) {

@@ -34,6 +34,16 @@ check "an unknown function is an error" bash -c "! '$isadiff' report '$result' -
 check "inspect file has the add group with both targets" \
   test "$(jq -c 'select(.rec == "insn" and .function == "add" and .kind == "code" and (.ir // "" | startswith("%add"))) | .target' "$result.jsonl" | sort -u | wc -l)" -eq 2
 
+# Cross-target groups: add's add is one group with code on both targets, and
+# building again gives the same group IDs, kinds and colours.
+check "add's add is one group on both targets" \
+  jq -e -s '[.[] | select(.rec == "group" and (.asm.m33 // [] | length) == 1 and (.asm.rv32 // [] | length) == 1
+             and (.ir.m33[0] // "" | startswith("%add = add nsw i32 %b, %a")))] | length == 1' "$result.jsonl"
+"$isadiff" build "$here/../attribute/isadiff.json" --out "$work/again" > /dev/null
+check "groups are the same in a second build" \
+  cmp -s <(jq -c 'select(.rec == "group")' "$result.jsonl") <(jq -c 'select(.rec == "group")' "$work/again/result.isadiff.jsonl")
+check "the report shows the matching" grep -q "^matching" <<< "$summary"
+
 if [ -n "$odin" ]; then
   (cd "$root" && ISADIFF_RESULT=$result "$odin" test gui/format -out:"$work/test-gui-format" > "$work/odin.log" 2>&1) \
     || { echo "FAIL: the Odin loader can't read the result:"; tail -5 "$work/odin.log"; fail=1; }
