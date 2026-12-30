@@ -83,7 +83,7 @@ picker_body :: proc(st: ^State) {
 	r := &st.result
 	// Columns padded as strings (monospace font): name, bytes per target, difference.
 	row :: proc(r: ^format.Result, name: string, cells: []string) -> string {
-		n := len(name) > 24 ? fmt.tprintf("%s..", name[:22]) : name
+		n := shorten(name, 24)
 		s := fmt.tprintf("%-24s", n)
 		for c in cells do s = fmt.tprintf("%s %6s", s, c)
 		return s
@@ -348,7 +348,7 @@ summary_body :: proc(st: ^State) {
 	for f in rows {
 		b := function_bytes(r, f)
 		name := function_name(r, f)
-		label := fmt.tprintf("%-28s", len(name) > 28 ? fmt.tprintf("%s..", name[:26]) : name)
+		label := fmt.tprintf("%-28s", shorten(name, 28))
 		for x in b do label = fmt.tprintf("%s %7s", label, x < 0 ? "-" : fmt.tprintf("%d", x))
 		// Odin pads numbers with zeros when given a width: format first, then pad the string.
 		if nt > 1 do label = fmt.tprintf("%s %7s", label, fmt.tprintf("%+d", max(b[nt - 1], 0) - max(b[0], 0)))
@@ -445,4 +445,16 @@ info_label :: proc(label: string) -> string {
 		return "detail"
 	}
 	return label
+}
+
+// A name cut to at most n characters with "..": at the end, or, when it ends
+// in a parenthesised note that tells it apart ("OUTLINED_FUNCTION_0 (m33,
+// outline)"), in the middle, keeping the note.
+shorten :: proc(name: string, n: int) -> string {
+	if len(name) <= n do return name
+	if p := strings.last_index(name, " ("); p > 0 && strings.has_suffix(name, ")") && len(name) - p < n - 4 {
+		note := name[p:]
+		return fmt.tprintf("%s..%s", name[:n - 2 - len(note)], note)
+	}
+	return fmt.tprintf("%s..", name[:n - 2])
 }
