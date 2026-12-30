@@ -21,7 +21,7 @@ namespace path = llvm::sys::path;
 
 bool fromJSON(const llvm::json::Value &v, TargetConfig &t, llvm::json::Path p) {
   llvm::json::ObjectMapper o(v, p);
-  return o && o.map("name", t.name) && o.mapOptional("flags", t.flags);
+  return o && o.map("name", t.name) && o.mapOptional("flags", t.flags) && o.mapOptional("sources", t.sources);
 }
 
 bool fromJSON(const llvm::json::Value &v, Config &c, llvm::json::Path p) {
@@ -77,6 +77,10 @@ std::string load_config(const std::string &file, Config &out) {
     return file + ": " + llvm::toString(root.getError());
   if (out.mode != "per-target-ir" && out.mode != "same-ir")
     return file + ": mode must be \"per-target-ir\" or \"same-ir\"";
+  for (const TargetConfig &t : out.targets)
+    if (!t.sources.empty() && t.sources.size() != out.sources.size())
+      return file + ": target " + t.name + " lists " + std::to_string(t.sources.size()) + " sources, the config " +
+             std::to_string(out.sources.size()) + " (they match by position)";
   if (out.targets.empty() || out.sources.empty())
     return file + ": needs at least one source and one target";
   for (size_t i = 0; i < out.targets.size(); ++i)
@@ -109,6 +113,9 @@ int run(const std::vector<std::string> &command, const std::string &log, const s
 }
 
 static std::string run_same_ir(const Config &c, Build &b); // below
+namespace {
+std::vector<std::string> llc_flags(const Config &c, unsigned t); // below
+}
 
 std::string run_build(const Config &c, Build &b) {
   b = Build{};
@@ -168,7 +175,7 @@ std::string run_build(const Config &c, Build &b) {
           u.command.push_back(inc);
       }
       u.command.insert(u.command.end(), {"-g", "-fno-discard-value-names", "-fpass-plugin=" + b.plugin, "-mllvm",
-                                         "-use-unknown-locations=Enable", "-c", resolve(c.dir, c.sources[s]), "-o",
+                                         "-use-unknown-locations=Enable", "-c", resolve(c.dir, source_of(c, t, s)), "-o",
                                          u.object});
       b.units.push_back(std::move(u));
     }
@@ -180,9 +187,29 @@ std::string run_build(const Config &c, Build &b) {
   // Each unit twice: the object, and the same compilation stopped just before
   // the asm printer, writing MIR (docs/mir.md). Codegen is deterministic, so
   // the MIR describes exactly the code in the object.
-  std::vector<Job> jobs;
-  for (const Unit &u : b.units) {
-    std::string what = c.sources[u.source] + " for target " + c.targets[u.target].name;
+  // IR files (.ll/.bc, already optimized for their target): stamped with opt
+  // first, then lowered with llc like same-IR mode.
+  std::vector<Job> stamp, jobs;
+  for (Unit &u : b.units) {
+    std::string what = source_of(c, u.target, u.source) + " for target " + c.targets[u.target].name;
+    std::string src = resolve(c.dir, source_of(c, u.target, u.source));
+    if (is_ir(src)) {
+      std::string stamped = u.object.substr(0, u.object.size() - 2) + ".stamped.bc";
+      stamp.push_back({{c.llvm_prefix + "/bin/opt", "-load-pass-plugin=" + b.plugin, "-passes=isadiff-stamp", src,
+                        "-o", stamped},
+                       u.log + ".stamp", {"ISADIFF_SIDETABLE=" + u.sidetable}, what + " (stamp)"});
+      std::vector<std::string> obj = {c.llvm_prefix + "/bin/llc"};
+      std::vector<std::string> flags = llc_flags(c, u.target);
+      obj.insert(obj.end(), flags.begin(), flags.end());
+      std::vector<std::string> mir = obj;
+      obj.insert(obj.end(), {stamped, "-o", u.object});
+      mir[1] = "-filetype=asm";
+      mir.insert(mir.end(), {"-stop-after=" + b.mir_pass[u.target], stamped, "-o", u.mir});
+      u.command = obj;
+      jobs.push_back({obj, u.log, {}, what});
+      jobs.push_back({mir, u.mir + ".log", {}, what + " (MIR)"});
+      continue;
+    }
     jobs.push_back({u.command, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable}, what});
     std::vector<std::string> mir;
     for (size_t i = 0; i < u.command.size(); ++i) {
@@ -196,7 +223,18 @@ std::string run_build(const Config &c, Build &b) {
     mir.insert(mir.end(), {"-mllvm", "-stop-after=" + b.mir_pass[u.target]});
     jobs.push_back({mir, u.mir + ".log", {}, what + " (MIR)"});
   }
+  if (std::string err = run_jobs(stamp); !err.empty())
+    return err;
   return run_jobs(jobs);
+}
+
+std::string source_of(const Config &c, unsigned t, unsigned s) {
+  return s < c.targets[t].sources.size() ? c.targets[t].sources[s] : c.sources[s];
+}
+
+bool is_ir(const std::string &path) {
+  llvm::StringRef p(path);
+  return p.ends_with(".ll") || p.ends_with(".bc");
 }
 
 std::string target_triple(const std::vector<std::string> &flags) {

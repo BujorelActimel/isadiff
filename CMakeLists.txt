@@ -121,6 +121,9 @@ add_test(NAME same-ir COMMAND bash ${CMAKE_SOURCE_DIR}/tests/same_ir/run.sh
   $<TARGET_FILE:isadiff> $<TARGET_FILE:test_compare> ${CMAKE_BINARY_DIR}/tests/same_ir
   "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
 
+add_test(NAME bitcode COMMAND bash ${CMAKE_SOURCE_DIR}/tests/bitcode/run.sh
+  $<TARGET_FILE:isadiff> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/bitcode)
+
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
 add_test(NAME format COMMAND test_format ${CMAKE_SOURCE_DIR}/tests/format)

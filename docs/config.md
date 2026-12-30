@@ -39,3 +39,20 @@ with `ISADIFF_SIDETABLE=<out>/<target>/<name>.ids.json`. `<name>` is the source 
 - `-use-unknown-locations=Enable` makes code without an IR origin explicit (line 0) instead of inheriting the previous row.
 
 Compilations run in parallel, one per core. If any fail, the build fails and prints each failed command with the compiler's messages.
+
+## Modes and other inputs
+
+- `"mode": "same-ir"`: the first target compiles each source to optimized, stamped IR, which every other target lowers with `llc` after `isadiff-retarget` (see `docs/matching.md`). Refused if pointer size or endianness differ, or the IR uses target-specific intrinsics.
+- **IR files.** A source ending in `.ll` or `.bc` is IR already optimized for one target (with `-g` debug info, so that source locations survive). It is stamped with `opt -passes=isadiff-stamp` and lowered with `llc` (object and MIR); `llc` gets `-function-sections`, `-data-sections`, `-float-abi=` and `-O` from the flags. Because IR is target-specific, a target can list its own files in `sources`; they match the common `sources` by position, which also name the objects:
+
+```json
+{
+  "sources": ["shift_fold"],
+  "targets": [
+    {"name": "m33", "flags": ["--target=thumbv8m.main-none-eabi", "-mfloat-abi=soft"], "sources": ["m33.ll"]},
+    {"name": "rv32", "flags": ["--target=riscv32-unknown-elf"], "sources": ["rv32.bc"]}
+  ]
+}
+```
+
+- **Rust** (and other front ends) through IR files: `rustc --emit=llvm-bc -C opt-level=z -C debuginfo=1 --target <target>` per target, then the `.bc` files as above. The LLVM major version of the front end must match the plugin's (rustc 1.100 uses LLVM 23).

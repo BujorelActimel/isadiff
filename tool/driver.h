@@ -10,6 +10,9 @@ namespace isadiff {
 struct TargetConfig {
   std::string name;
   std::vector<std::string> flags; // e.g. --target=..., -mcpu=...
+  // Optional: this target's own files, by position in place of Config::sources
+  // (IR files: .ll/.bc are target-specific, e.g. from rustc --emit=llvm-bc).
+  std::vector<std::string> sources;
 };
 
 struct Config {
@@ -41,6 +44,12 @@ struct Build {
   std::vector<Unit> units;    // target-major: all sources of target 0, then 1, ...
   std::vector<std::string> mir_pass; // per target: the pass MIR is written after
 };
+
+// The file target t uses for source s: its own (TargetConfig::sources), or the common one.
+std::string source_of(const Config &c, unsigned t, unsigned s);
+
+// An LLVM IR file (.ll or .bc) rather than a source file.
+bool is_ir(const std::string &path);
 
 // The target triple named in clang flags (--target=..., -target ...), or "".
 std::string target_triple(const std::vector<std::string> &flags);
