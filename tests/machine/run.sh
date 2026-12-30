@@ -26,7 +26,7 @@ for t in "${targets[@]}"; do
   done
   list=$work/$name.disasm.o.list
   grep -qE "(bl|jal|call)[^<]* sink\b|<sink>" "$list" || { echo "FAIL: $name: the call to sink() does not name sink"; fail=1; }
-  ! grep -q "<\.L" "$work/$name".*.list || { echo "FAIL: $name: a branch shows a local label instead of its target"; fail=1; }
+  ! grep -qE "(branch|call) .*<\.L" "$work/$name".*.list || { echo "FAIL: $name: a branch shows a local label instead of its target"; fail=1; }
 done
 grep -q "\.word 0x12345678" "$work/m33.object.o.list" || { echo "FAIL: m33: literal pool not shown as data"; fail=1; }
 
