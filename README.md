@@ -45,6 +45,12 @@ build/bin/isadiff-gui build/isadiff/result.isadiff          # the GUI (cmake --b
 
 `build` writes two files: `result.isadiff` for the GUI and `result.isadiff.jsonl`, one JSON record per line for `jq`, `grep` or an LLM (see `docs/format.md`).
 
+## GUI
+
+The GUI shows one function at a time: its source, its LLVM IR (one pane per target, or one shared pane when the IR is the same) and its machine code per target. Each colour is one piece of the program, in every pane and on every target; hover a line to light up its piece everywhere and read in the status bar what it is. Grey lines with a tag on the right have no IR origin, and the tag says why (frame, spill, copy, ...); arrows left of the machine code are jumps.
+
+Press `h` in the GUI for the legend and all keys; [docs/gui.md](docs/gui.md) walks through three examples. The main keys: `[`/`]` previous/next function, `f` function list, `s` summary, `i` details, `n`/`p` next/previous piece, `u` next code without an IR origin. Close a pane with the `x` in its header and bring it back from its chip in the status bar; drag pane borders to resize.
+
 ## Pass plugin
 
 The plugin runs at the end of the optimization pipeline. Use it from clang or opt (both from the same LLVM 23):
@@ -53,5 +59,3 @@ The plugin runs at the end of the optimization pipeline. Use it from clang or op
 clang --target=riscv32-unknown-elf -Oz -g -c -fpass-plugin=build/lib/libisadiff.dylib t.c -o t.o
 opt -load-pass-plugin=build/lib/libisadiff.dylib -passes=isadiff-stamp t.ll -S -o -
 ```
-
-[docs/gui.md](docs/gui.md) walks through the GUI with examples. The GUI shows one function at a time (pick it with `f`): its source, its IR per target (one shared IR pane when every target has the same IR) and its machine code per target. Close a pane with the `x` in its header; closed panes wait as chips at the right of the status bar, a click brings one back. Each colour is one piece of the program in every pane; hovering a line lights up its piece everywhere and the status bar says what it is. Grey lines with a tag on the right have no IR origin, and the tag says why (frame, spill, copy, ...). Keys: `[`/`]` previous/next function, `f` functions, `i` details, `s` summary, `c` connectors between panes, `n`/`p` next/previous group, `u` next code without an IR origin, arrows and page up/down to scroll, Escape to clear the selection. Drag the pane borders to resize.
