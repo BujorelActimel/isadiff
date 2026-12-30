@@ -86,6 +86,8 @@ struct Collector {
       if (!mc_fn.count(f.name))
         names.push_back(f.name);
 
+    std::vector<IrFate> fates = ir_fates(u.st, u.attr);
+
     // IR ID -> its IR line, and per-ID group (one per ID with code).
     std::vector<u32> id_line(u.st.insts.size() + 1, NONE), id_group(u.st.insts.size() + 1, NONE);
     for (u32 id = 1; id <= u.st.insts.size(); ++id)
@@ -121,15 +123,27 @@ struct Collector {
           IrLine &ir = r.ir_lines[l];
           ir.loc = loc(u.st, in.loc);
           ir.group = id_group[id];
-          ir.state = u.attr.id_bytes[id] ? STATE_CODE : STATE_ELIMINATED;
+          ir.state = fates[id].state;
           ir.info_first = u32(r.infos.size());
           info("id", std::to_string(id));
-          if (!u.attr.id_bytes[id])
-            info("note", "no machine code on this target (folded or eliminated: not classified yet)");
+          if (ir.state == STATE_ELIMINATED)
+            info("eliminated", fates[id].why);
           ir.info_count = u32(r.infos.size()) - ir.info_first;
           id_line[id] = l;
         }
         line(IR_END, "}");
+        // Folded instructions point to the lines whose code includes them,
+        // and join the group of the first.
+        for (u32 id = 1; id <= u.st.insts.size(); ++id) {
+          if (u.st.insts[id - 1].function != it->second || fates[id].state != STATE_FOLDED)
+            continue;
+          IrLine &ir = r.ir_lines[id_line[id]];
+          ir.folded_first = u32(r.folded.size());
+          for (u32 into : fates[id].into)
+            r.folded.push_back(id_line[into]);
+          ir.folded_count = u32(r.folded.size()) - ir.folded_first;
+          ir.group = id_group[fates[id].into[0]];
+        }
       }
       ft.ir_count = u32(r.ir_lines.size()) - ft.ir_first;
 

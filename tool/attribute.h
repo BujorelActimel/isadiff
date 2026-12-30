@@ -24,6 +24,18 @@ struct Attribution {
 // IDs (an ID above it means the line table and side table don't match).
 void attribute(const Object &o, const LineTable &lt, const Machine &m, const SideTable &st, Attribution &out);
 
+// What happened to an IR instruction on a target.
+struct IrFate {
+  u32 state = STATE_CODE;  // STATE_CODE, STATE_FOLDED or STATE_ELIMINATED
+  std::vector<u32> into;   // folded: the IDs whose code includes it
+  std::string why;         // eliminated: a short reason
+};
+
+// For every ID (index 0 unused): code if it has machine code; folded if an
+// instruction using it (directly or through other folded users) has code;
+// eliminated otherwise, with a reason.
+std::vector<IrFate> ir_fates(const SideTable &st, const Attribution &a);
+
 // Everything about one compiled unit (one source for one target).
 struct UnitData {
   Object obj;
