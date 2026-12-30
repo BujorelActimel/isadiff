@@ -6,18 +6,31 @@ Observations about LLVM made while building isadiff (Homebrew LLVM 23.1.7).
 
 Share of code bytes (data excluded) whose line-table row carries a non-zero IR ID, Embench IoT at `-Oz`, Cortex-M33 and RV32IMAC+Zba/Zbb/Zbs/Zcb/Zcmp, one object per source file (`tests/attribute/run.sh`):
 
-| benchmark | m33 | rv32 |
-|---|---|---|
-| crc32 | 76.8% | 81.7% |
-| md5sum | 80.5% | 85.2% |
-| nettle-sha256 | 89.6% | 92.9% |
-| picojpeg | 77.3% | 75.9% |
-| qrduino | 81.3% | 80.7% |
-| statemate | 82.2% | 86.1% |
+| benchmark | m33 | m33, spills excluded | rv32 |
+|---|---|---|---|
+| crc32 | 76.8% | 76.8% | 81.7% |
+| md5sum | 80.5% | 79.2% | 85.2% |
+| nettle-sha256 | 89.6% | 82.1% | 92.9% |
+| picojpeg | 77.3% | 76.4% | 75.9% |
+| qrduino | 81.3% | 80.6% | 80.7% |
+| statemate | 82.2% | 82.2% | 86.1% |
 
-The rest is code without an IR instruction: prologue and epilogue, spills and reloads, register copies, block-layout branches, constants materialized once.
+The rest is code without an IR instruction: prologue and epilogue, spills and reloads, register copies, block-layout branches, constants materialized once, outlined code, and code whose location a pass dropped (`docs/attribution.md`). On Arm, some spill code carries a neighbour's location (see below); the middle column counts it as spill code, which is what `isadiff report` shows. RV32 spill code has no location, so its column needs no correction.
 
 An earlier feasibility experiment reported 80–98% for the same benchmarks. It read `llvm-objdump -l` and carried the last printed line forward, but `llvm-objdump -l` prints no line-0 rows (its object for nettle-sha256 on Arm has 97 line-0 rows, none printed), so every instruction without an origin was counted as its predecessor's. Applying that rule to isadiff's attribution reproduces the experiment's numbers (10 of 12 exactly, qrduino within 1.4 points: the experiment linked each benchmark into one module), so the attribution agrees, and the exact numbers are the ones above.
+
+## Spill code: RISC-V has no location, Arm copies a neighbour's
+
+Spills and reloads (MIR stores/loads to `type: spill-slot` stack objects) on RV32 never carry a debug location. On Cortex-M33 (Thumb-2) about half of them carry the location of a neighbouring instruction, so a naive line-table attribution credits spill code to an unrelated IR instruction:
+
+| benchmark | m33 spills (copied / none) | m33 reloads (copied / none) | rv32 spills | rv32 reloads |
+|---|---|---|---|---|
+| md5sum | 0 / 4 | 3 / 5 | — | — |
+| nettle-sha256 | 53 / 32 | 68 / 49 | 0 / 33 | 0 / 30 |
+| picojpeg | 9 / 13 | 15 / 20 | 0 / 1 | 0 / 5 |
+| qrduino | 4 / 21 | 12 / 14 | 0 / 8 | 0 / 8 |
+
+The difference is in the targets' spill code: Arm's `storeRegToStackSlot`/`loadRegFromStackSlot` take the debug location of the instruction at the insertion point, RISC-V's don't. isadiff reports spills and reloads by their MIR memory operands whatever their location, and records the copied ID. This lowers Arm's exact coverage (nettle-sha256: 89.6% → 82.1%).
 
 ## The machine outliner drops IR locations
 
