@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(isadiff VERSION 0.0.1 LANGUAGES CXX)
+project(isadiff VERSION 0.0.1 LANGUAGES C CXX) # C: LLVM's CMake config runs C checks (FindLibEdit)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
