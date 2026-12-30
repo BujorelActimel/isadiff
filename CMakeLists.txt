@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp tool/corpus.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp tool/corpus.cpp tool/mir.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 target_compile_definitions(isadiff_core PUBLIC ISADIFF_VERSION="${PROJECT_VERSION}")
 target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
@@ -111,8 +111,11 @@ find_program(ODIN odin)
 add_test(NAME report COMMAND bash ${CMAKE_SOURCE_DIR}/tests/report/run.sh
   $<TARGET_FILE:isadiff> ${CMAKE_BINARY_DIR}/tests/report "${ODIN}")
 
+add_executable(test_mir tests/mir/test_mir.cpp)
+target_link_libraries(test_mir PRIVATE isadiff_core)
 add_test(NAME mir COMMAND bash ${CMAKE_SOURCE_DIR}/tests/mir/run.sh
-  $<TARGET_FILE:isadiff> $<TARGET_FILE:test_compare> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/mir)
+  $<TARGET_FILE:isadiff> $<TARGET_FILE:test_compare> $<TARGET_FILE:test_mir> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/mir
+  "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
 
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
