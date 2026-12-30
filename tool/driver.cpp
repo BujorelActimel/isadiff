@@ -28,7 +28,8 @@ bool fromJSON(const llvm::json::Value &v, Config &c, llvm::json::Path p) {
   llvm::json::ObjectMapper o(v, p);
   return o && o.map("sources", c.sources) && o.map("targets", c.targets) &&
          o.mapOptional("common_flags", c.common_flags) && o.mapOptional("include", c.include) &&
-         o.mapOptional("llvm_prefix", c.llvm_prefix) && o.mapOptional("out_dir", c.out_dir);
+         o.mapOptional("llvm_prefix", c.llvm_prefix) && o.mapOptional("out_dir", c.out_dir) &&
+         o.mapOptional("mode", c.mode);
 }
 
 namespace {
@@ -74,6 +75,8 @@ std::string load_config(const std::string &file, Config &out) {
   llvm::json::Path::Root root("config");
   if (!fromJSON(*value, out, root))
     return file + ": " + llvm::toString(root.getError());
+  if (out.mode != "per-target-ir" && out.mode != "same-ir")
+    return file + ": mode must be \"per-target-ir\" or \"same-ir\"";
   if (out.targets.empty() || out.sources.empty())
     return file + ": needs at least one source and one target";
   for (size_t i = 0; i < out.targets.size(); ++i)
@@ -104,6 +107,8 @@ int run(const std::vector<std::string> &command, const std::string &log, const s
   }
   return rc;
 }
+
+static std::string run_same_ir(const Config &c, Build &b); // below
 
 std::string run_build(const Config &c, Build &b) {
   b = Build{};
@@ -168,6 +173,9 @@ std::string run_build(const Config &c, Build &b) {
       b.units.push_back(std::move(u));
     }
   }
+
+  if (c.mode == "same-ir")
+    return run_same_ir(c, b);
 
   // Each unit twice: the object, and the same compilation stopped just before
   // the asm printer, writing MIR (docs/mir.md). Codegen is deterministic, so
@@ -260,6 +268,125 @@ std::string run_jobs(const std::vector<Job> &jobs) {
   for (const std::string &e : errors)
     all += e;
   return all;
+}
+
+namespace {
+
+// A target's IR settings, from clang compiling an empty function for it.
+struct TargetIR {
+  std::string triple, layout, cpu, features, abi;
+};
+
+std::string target_ir(const Build &b, unsigned t, TargetIR &out) {
+  const Config &c = b.config;
+  std::string dir = b.out_dir + "/" + c.targets[t].name;
+  std::string src = dir + "/empty-function.c", ll = dir + "/empty-function.ll";
+  {
+    std::error_code ec;
+    llvm::raw_fd_ostream(src, ec) << "void f(void) {}\n";
+  }
+  std::vector<std::string> cmd = {b.clang};
+  cmd.insert(cmd.end(), c.targets[t].flags.begin(), c.targets[t].flags.end());
+  cmd.insert(cmd.end(), {"-O2", "-S", "-emit-llvm", src, "-o", ll});
+  if (run(cmd, ll + ".log") != 0)
+    return "cannot compile an empty function for " + c.targets[t].name + ": " + slurp(ll + ".log");
+  std::string text = slurp(ll);
+  auto between = [&](llvm::StringRef after, char end) {
+    size_t p = text.find(after.str());
+    return p == std::string::npos ? std::string() : llvm::StringRef(text).substr(p + after.size()).split(end).first.str();
+  };
+  out.triple = between("target triple = \"", '"');
+  out.layout = between("target datalayout = \"", '"');
+  out.cpu = between("\"target-cpu\"=\"", '"');
+  out.features = between("\"target-features\"=\"", '"');
+  out.abi = between("!\"target-abi\", !\"", '"');
+  return out.triple.empty() || out.layout.empty() ? "no triple or data layout for " + c.targets[t].name : "";
+}
+
+// llc flags equivalent to the clang flags for code generation.
+std::vector<std::string> llc_flags(const Config &c, unsigned t) {
+  std::vector<std::string> f = {"-filetype=obj", "-use-unknown-locations=Enable"};
+  for (const auto *list : {&c.targets[t].flags, &c.common_flags})
+    for (llvm::StringRef a : *list) {
+      if (a == "-ffunction-sections")
+        f.push_back("-function-sections");
+      else if (a == "-fdata-sections")
+        f.push_back("-data-sections");
+      else if (a.consume_front("-mfloat-abi="))
+        f.push_back("-float-abi=" + a.str());
+      else if (a == "-O0" || a == "-O1" || a == "-O3")
+        f.push_back(a.str()); // -O2, -Os and -Oz all generate code at llc's default -O2
+    }
+  return f;
+}
+
+} // namespace
+
+// Same-IR mode: the reference target (the first) compiles each source to
+// optimized, stamped bitcode; isadiff-retarget moves it to every other
+// target; llc lowers it everywhere (object and MIR). Every target shares the
+// reference's side table, so IR ID N is the same instruction on all of them.
+static std::string run_same_ir(const Config &c, Build &b) {
+  std::string llc = c.llvm_prefix + "/bin/llc", opt = c.llvm_prefix + "/bin/opt";
+  std::vector<TargetIR> tir(c.targets.size());
+  for (unsigned t = 0; t < c.targets.size(); ++t)
+    if (std::string err = target_ir(b, t, tir[t]); !err.empty())
+      return err;
+
+  // 1. Reference bitcode and side table, one per source.
+  size_t n = c.sources.size();
+  std::vector<std::string> ref_bc(n);
+  std::vector<Job> jobs;
+  for (unsigned s = 0; s < n; ++s) {
+    const Unit &u = b.units[s]; // target 0
+    ref_bc[s] = u.object.substr(0, u.object.size() - 2) + ".bc";
+    std::vector<std::string> cmd;
+    for (size_t i = 0; i < u.command.size(); ++i) {
+      if (u.command[i] == "-c")
+        cmd.insert(cmd.end(), {"-emit-llvm", "-c"});
+      else if (u.command[i] == "-o" && i + 1 < u.command.size())
+        cmd.insert(cmd.end(), {"-o", ref_bc[s]}), ++i;
+      else
+        cmd.push_back(u.command[i]);
+    }
+    jobs.push_back({cmd, u.log, {"ISADIFF_SIDETABLE=" + u.sidetable}, c.sources[s] + " (reference IR)"});
+  }
+  if (std::string err = run_jobs(jobs); !err.empty())
+    return err;
+
+  // 2. The bitcode for every other target.
+  jobs.clear();
+  for (Unit &u : b.units) {
+    if (u.target == 0)
+      continue;
+    const TargetIR &ti = tir[u.target];
+    std::string bc = u.object.substr(0, u.object.size() - 2) + ".bc";
+    jobs.push_back({{opt, "-load-pass-plugin=" + b.plugin, "-passes=isadiff-retarget", "-isadiff-triple=" + ti.triple,
+                     "-isadiff-datalayout=" + ti.layout, "-isadiff-cpu=" + ti.cpu, "-isadiff-features=" + ti.features,
+                     "-isadiff-abi=" + ti.abi, ref_bc[u.source], "-o", bc},
+                    bc + ".log", {}, c.sources[u.source] + " retargeted to " + c.targets[u.target].name});
+  }
+  if (std::string err = run_jobs(jobs); !err.empty())
+    return err;
+
+  // 3. Object and MIR for every target, all from the reference IR.
+  jobs.clear();
+  for (Unit &u : b.units) {
+    std::string bc = u.target == 0 ? ref_bc[u.source] : u.object.substr(0, u.object.size() - 2) + ".bc";
+    u.sidetable = b.units[u.source].sidetable; // the reference's IDs
+    std::vector<std::string> obj = {llc};
+    std::vector<std::string> flags = llc_flags(c, u.target);
+    obj.insert(obj.end(), flags.begin(), flags.end());
+    std::vector<std::string> mir = obj;
+    obj.insert(obj.end(), {bc, "-o", u.object});
+    mir[1] = "-filetype=asm";
+    mir.insert(mir.end(), {"-stop-after=" + b.mir_pass[u.target], bc, "-o", u.mir});
+    u.command = obj;
+    std::string what = c.sources[u.source] + " for target " + c.targets[u.target].name + " (same IR)";
+    jobs.push_back({obj, u.log, {}, what});
+    jobs.push_back({mir, u.mir + ".log", {}, what + " (MIR)"});
+  }
+  return run_jobs(jobs);
 }
 
 } // namespace isadiff

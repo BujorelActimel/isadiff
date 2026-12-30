@@ -20,6 +20,9 @@ struct Config {
   std::vector<TargetConfig> targets;
   std::string llvm_prefix = "/opt/homebrew/opt/llvm";
   std::string out_dir = "build/isadiff";
+  // "per-target-ir": each target compiles the source itself. "same-ir": the
+  // first target's optimized, stamped IR is lowered by every back end.
+  std::string mode = "per-target-ir";
 };
 
 // One compilation: one source for one target.
