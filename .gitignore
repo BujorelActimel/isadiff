@@ -9,6 +9,7 @@
 !/gui/
 !/tests/
 !/docs/
+!/spike/
 
 # Default output of `isadiff build` for configs inside tests/
 /tests/*/build/
