@@ -19,6 +19,17 @@ The rest is code without an IR instruction: prologue and epilogue, spills and re
 
 An earlier feasibility experiment reported 80–98% for the same benchmarks. It read `llvm-objdump -l` and carried the last printed line forward, but `llvm-objdump -l` prints no line-0 rows (its object for nettle-sha256 on Arm has 97 line-0 rows, none printed), so every instruction without an origin was counted as its predecessor's. Applying that rule to isadiff's attribution reproduces the experiment's numbers (10 of 12 exactly, qrduino within 1.4 points: the experiment linked each benchmark into one module), so the attribution agrees, and the exact numbers are the ones above.
 
+## `!pcsections` is not a usable second channel (#35)
+
+`!pcsections` metadata makes the asm printer emit the address of every tagged instruction's machine code into a named section, with auxiliary data. The plugin can tag every IR instruction with its ID (`ISADIFF_PCSECTIONS=1`, section `isadiff_pcs`); `tests/pcsections/measure.sh` compares the IDs found there with the IDs that have code according to the line table:
+
+| | line-table IDs with code | in `isadiff_pcs` | share |
+|---|---|---|---|
+| nettle-sha256, Cortex-M33 | 767 | 182 | 23.7% |
+| nettle-sha256, RV32 | 950 | 865 | 91.1% |
+
+Code is byte-identical with and without the tags. But instruction selection drops most tags on Arm, and on RV32 clang **crashes** (segmentation fault, bus error) when the machine outliner runs on tagged code (`tests/corpus/outline.c`, Embench picojpeg). So isadiff relies on the line table only and doesn't use `!pcsections`, not even as a cross-check.
+
 ## Spill code: RISC-V has no location, Arm copies a neighbour's
 
 Spills and reloads (MIR stores/loads to `type: spill-slot` stack objects) on RV32 never carry a debug location. On Cortex-M33 (Thumb-2) about half of them carry the location of a neighbouring instruction, so a naive line-table attribution credits spill code to an unrelated IR instruction:
