@@ -1,6 +1,8 @@
 #include "report.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -52,6 +54,8 @@ std::string report_summary(const Result &r) {
     add(out, "%-10s %8u %8u %8.1f%%  %s\n", view(r, t.name).c_str(), t.bytes.total - t.bytes.data, t.bytes.data,
         coverage(t.bytes), reasons.c_str());
   }
+  add(out, "  (code and data in bytes; data: constant pools and jump tables inside functions; coverage: share of\n"
+           "   the code bytes that come from an IR instruction; the rest has no IR origin, for the reasons listed)\n");
 
   // Bytes per function and target (-1: absent on that target).
   size_t nt = r.targets.size();
@@ -83,9 +87,8 @@ std::string report_summary(const Result &r) {
   // Cross-target matching: IR instructions with code, and their machine
   // bytes, by the confidence of their group (target-only: no counterpart).
   if (nt > 1) {
-    add(out, "\nmatching (IR instructions with code / their bytes):\n");
+    std::vector<std::array<u32, CONF_COUNT + 1>> insts(nt), bytes(nt);
     for (size_t t = 0; t < nt; ++t) {
-      u32 insts[CONF_COUNT + 1] = {}, bytes[CONF_COUNT + 1] = {};
       std::vector<u32> line_bytes(r.ir_lines.size());
       for (const McLine &m : r.mc_lines)
         if (m.target == t && m.kind == MC_CODE && m.group != NONE && m.ir != NONE)
@@ -95,17 +98,37 @@ std::string report_summary(const Result &r) {
         if (l.target != t || l.kind != IR_INST || (l.state != STATE_CODE && l.state != STATE_TARGET_ONLY))
           continue;
         u32 k = l.state == STATE_TARGET_ONLY ? CONF_COUNT : r.groups[l.group].confidence;
-        ++insts[k], bytes[k] += line_bytes[i];
+        ++insts[t][k], bytes[t][k] += line_bytes[i];
       }
-      u32 all = 0, all_bytes = 0;
+    }
+    // Only the kinds of match that occur on some target.
+    std::vector<u32> kinds;
+    for (u32 k = 0; k <= CONF_COUNT; ++k)
+      for (size_t t = 0; t < nt; ++t)
+        if (insts[t][k]) {
+          kinds.push_back(k);
+          break;
+        }
+    add(out, "\nmatching across targets: IR instructions with code, their machine code bytes, and the share of the bytes\n");
+    for (size_t t = 0; t < nt; ++t) {
+      u32 all_bytes = 0;
       for (u32 k = 0; k <= CONF_COUNT; ++k)
-        all += insts[k], all_bytes += bytes[k];
+        all_bytes += bytes[t][k];
       add(out, "  %-8s", view(r, r.targets[t].name).c_str());
-      for (u32 k = 0; k <= CONF_COUNT; ++k)
-        add(out, "  %s %u/%u (%.1f%%)", k == CONF_COUNT ? "target-only" : CONF_NAMES[k], insts[k], bytes[k],
-            all_bytes ? 100.0 * bytes[k] / all_bytes : 0.0);
+      for (u32 k : kinds)
+        add(out, "  %s %u insts %u B (%.1f%%)", k == CONF_COUNT ? "target-only" : CONF_NAMES[k], insts[t][k],
+            bytes[t][k], all_bytes ? 100.0 * bytes[t][k] / all_bytes : 0.0);
       add(out, "\n");
     }
+    static const char *const MEANING[CONF_COUNT + 1] = {
+        "exact: the same IR instruction (same-IR mode)",
+        "structural: same source location and IR shape",
+        "location: same source location only",
+        "block: same IR block",
+        "target-only: no counterpart on the other targets",
+    };
+    for (u32 k : kinds)
+      add(out, "  (%s)\n", MEANING[k]);
   }
 
   // Same IR: groups are IR instructions; how many with code on the first
@@ -146,30 +169,44 @@ std::string report_summary(const Result &r) {
   };
   std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) { return std::llabs(delta(a)) > std::llabs(delta(b)); });
 
-  add(out, "\n%-32s", "function");
+  // One row: name, bytes per target, and (two targets or more) the last minus
+  // the first, in bytes and percent.
+  auto row = [&](const std::string &name, const long long *b) {
+    std::string n = name.size() > 32 ? name.substr(0, 30) + ".." : name;
+    add(out, "%-32s", n.c_str());
+    for (size_t t = 0; t < nt; ++t)
+      b[t] < 0 ? add(out, " %8s", "-") : add(out, " %8lld", b[t]);
+    if (nt > 1) {
+      long long first = std::max(b[0], 0LL), last = std::max(b[nt - 1], 0LL);
+      add(out, " %+8lld", last - first);
+      first ? add(out, " %+7.1f%%", 100.0 * (last - first) / first) : add(out, " %8s", "");
+    }
+    add(out, "\n");
+  };
+  add(out, "\nbytes per function (code and data)\n%-32s", "function");
   for (const Target &t : r.targets)
     add(out, " %8s", view(r, t.name).c_str());
-  add(out, " %8s\n", nt > 1 ? "delta" : "");
+  if (nt > 1)
+    add(out, " %8s %8s", "diff", "diff %");
+  add(out, "\n");
+  std::vector<long long> total(nt, 0);
   for (u32 f : order) {
-    add(out, "%-32s", view(r, r.functions[f].name).c_str());
-    for (size_t t = 0; t < nt; ++t) {
-      long long b = bytes[f * nt + t];
-      if (b < 0)
-        add(out, " %8s", "-");
-      else
-        add(out, " %8lld", b);
-    }
-    if (nt > 1)
-      add(out, " %+8lld", delta(f));
-    add(out, "\n");
+    const Function &fn = r.functions[f];
+    row(view(r, fn.demangled.len ? fn.demangled : fn.name), &bytes[f * nt]);
+    for (size_t t = 0; t < nt; ++t)
+      total[t] += std::max(bytes[f * nt + t], 0LL);
   }
+  row("total", total.data());
+  if (nt > 1)
+    add(out, "  (diff: %s minus %s; '-': the function is not on that target)\n",
+        view(r, r.targets[nt - 1].name).c_str(), view(r, r.targets[0].name).c_str());
   return out;
 }
 
 std::string report_function(const Result &r, const std::string &name) {
   u32 fn = NONE;
   for (u32 f = 0; f < r.functions.size(); ++f)
-    if (r.view(r.functions[f].name) == name)
+    if (r.view(r.functions[f].name) == name || (r.functions[f].demangled.len && r.view(r.functions[f].demangled) == name))
       fn = f;
   if (fn == NONE)
     return "";
@@ -209,6 +246,36 @@ std::string report_function(const Result &r, const std::string &name) {
     }
   }
   return out;
+}
+
+} // namespace isadiff
+
+namespace isadiff {
+
+std::string similar_functions(const Result &r, const std::string &name) {
+  auto lower = [](std::string s) {
+    for (char &c : s)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+  };
+  std::string want = lower(name), list;
+  u32 n = 0;
+  for (const Function &f : r.functions) {
+    std::string s(r.view(f.demangled.len ? f.demangled : f.name));
+    if (lower(s).find(want) == std::string::npos && lower(std::string(r.view(f.name))).find(want) == std::string::npos)
+      continue;
+    if (n++ < 10)
+      list += "\n  " + s;
+  }
+  if (n == 0) {
+    list = "; the functions are:";
+    for (u32 f = 0; f < r.functions.size() && f < 20; ++f)
+      list += "\n  " + std::string(r.view(r.functions[f].demangled.len ? r.functions[f].demangled : r.functions[f].name));
+    if (r.functions.size() > 20)
+      list += "\n  ... (" + std::to_string(r.functions.size() - 20) + " more; isadiff report lists them all)";
+    return list;
+  }
+  return "; did you mean:" + list + (n > 10 ? "\n  ..." : "");
 }
 
 } // namespace isadiff

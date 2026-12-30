@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
     if (args.size() == 4 && args[2] == "--function") {
       std::string text = report_function(r, args[3]);
       if (text.empty()) {
-        print_error("no function " + args[3]);
+        print_error("no function " + args[3] + similar_functions(r, args[3]));
         return 1;
       }
       llvm::outs() << text;

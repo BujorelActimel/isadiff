@@ -16,4 +16,8 @@ std::string report_summary(const Result &r);
 // too. "" if there is no such function.
 std::string report_function(const Result &r, const std::string &name);
 
+// For an unknown function name: "; did you mean: ..." (names containing it,
+// any case), else the list of functions.
+std::string similar_functions(const Result &r, const std::string &name);
+
 } // namespace isadiff
