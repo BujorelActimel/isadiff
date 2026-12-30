@@ -591,7 +591,7 @@ find_jumps :: proc(r: ^format.Result, p: ^Pane) {
 		addr, ok := strconv.parse_u64_of_base(text[k + 2:], 16)
 		if !ok do continue
 		j, found := at[addr]
-		if !found || j == i do continue
+		if !found do continue // (a branch to itself is drawn as a small loop)
 		l.jump = j + 1
 		p.lines[j].target = true
 		// The innermost free lane over the arrow's span.
@@ -625,6 +625,7 @@ draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
 		x := right - JUMP_LANE * f32(l.lane + 1)
 		y1 := clamp(line_y(p, i) + line_h / 2, header_h, bottom)
 		y2 := clamp(line_y(p, j) + line_h / 2, header_h, bottom)
+		if i == j {y1 -= line_h * 0.25; y2 += line_h * 0.25}
 		w: f32 = hot ? 2 : 1
 		if line_y(p, i) >= header_h && line_y(p, i) < bottom do rl.DrawLineEx({x, y1}, {right, y1}, w, c)
 		rl.DrawLineEx({x, y1}, {x, y2}, w, c)
