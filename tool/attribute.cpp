@@ -201,8 +201,11 @@ std::vector<Origin> classify_origins(const UnitData &u) {
         o.reason = REASON_COPY, o.note = "register copy (calling convention, phi resolution)";
       else if (mi) // real computation whose location a pass dropped; MIR still knows the IR block
         o.reason = REASON_DROPPED,
-        o.note = "IR location dropped by code generation (hoisted, sunk or merged); from IR block " +
-                 mf->blocks[mi->block].ir_block;
+        o.note = "IR location dropped by code generation (hoisted, sunk or merged); " +
+                 (mf->blocks[mi->block].ir_block.empty()
+                      ? "in machine block bb." + std::to_string(mf->blocks[mi->block].number) +
+                            ", which code generation added (no IR block)"
+                      : "from IR block " + mf->blocks[mi->block].ir_block);
       else
         o.reason = REASON_UNKNOWN;
     }
