@@ -49,6 +49,16 @@ struct UnitData {
   MirLinks links; // machine instruction -> MIR instruction
 };
 
+// Why a machine instruction has no IR origin, from the MIR it came from
+// (docs/attribution.md). Per Machine::insns.
+struct Origin {
+  u32 reason = REASON_NONE; // REASON_NONE: attributed (or data)
+  u32 copied_id = 0;        // a spill or reload whose location was copied from this IR ID
+  u32 owner_id = 0;         // data: the IR ID of the instruction using this literal pool slot or jump table
+  std::string note;         // a short explanation for the inspector
+};
+std::vector<Origin> classify_origins(const UnitData &u);
+
 // Loads the object and side table, disassembles (configured from the side
 // table's triple and the functions' cpu/features), attributes, and, if a MIR
 // file is given, reads it and links it to the machine instructions.

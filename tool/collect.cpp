@@ -87,6 +87,20 @@ struct Collector {
         names.push_back(f.name);
 
     std::vector<IrFate> fates = ir_fates(u.st, u.attr);
+    std::vector<Origin> origins = classify_origins(u);
+
+    // IR without code in a function that calls outlined code was most likely
+    // moved there: the machine outliner drops IR locations (docs/findings.md).
+    std::vector<bool> calls_outlined(u.st.functions.size());
+    for (const MFunction &mf : u.machine.functions)
+      if (auto it = ir_fn.find(mf.name); it != ir_fn.end())
+        for (u32 i = mf.first; i < mf.first + mf.count; ++i)
+          if (llvm::StringRef(u.machine.insns[i].target).starts_with("OUTLINED_FUNCTION_"))
+            calls_outlined[it->second] = true;
+    for (u32 id = 1; id <= u.st.insts.size(); ++id)
+      if (fates[id].state == STATE_ELIMINATED && calls_outlined[u.st.insts[id - 1].function] &&
+          u.st.insts[id - 1].opcode != "phi" && u.st.insts[id - 1].opcode != "br" && u.st.insts[id - 1].opcode != "alloca")
+        fates[id].why = "no code here: most likely moved into an OUTLINED_FUNCTION (the machine outliner drops IR locations)";
 
     // IR ID -> its IR line, and per-ID group (one per ID with code).
     std::vector<u32> id_line(u.st.insts.size() + 1, NONE), id_group(u.st.insts.size() + 1, NONE);
@@ -165,24 +179,23 @@ struct Collector {
           m.bytes = r.str(sec.data.substr(in.offset, in.size));
           m.text = r.str(text(in));
           u32 id = u.attr.ids[i];
+          const Origin &o = origins[i];
           m.ir = id ? id_line[id] : NONE;
           m.group = id ? id_group[id] : NONE;
-          if (m.kind == MC_CODE && m.group == NONE)
-            m.reason = REASON_UNKNOWN; // classified by #19
+          if (m.kind == MC_CODE && (m.group == NONE || o.reason != REASON_NONE)) {
+            // No IR origin, or a spill/reload that only copied a neighbour's location.
+            m.group = NONE;
+            m.reason = o.reason == REASON_NONE ? REASON_UNKNOWN : o.reason;
+          }
+          if (m.kind == MC_DATA && o.owner_id)
+            m.ir = id_line[o.owner_id]; // the instruction using this pool slot or jump table
           m.info_first = u32(r.infos.size());
           if (!in.opcode_name.empty())
             info("MC", in.opcode_name);
-          // From the MIR instruction it came from (#18).
-          if (u32 mfi = u.links.fn.empty() ? NONE : u.links.fn[it->second]; mfi != NONE && u.links.inst[i] != NONE) {
-            const MirInst &mi = u.mir.functions[mfi].insts[u.links.inst[i]];
-            info("MIR", mi.opcode);
-            if (mi.flags & MIR_FRAME_SETUP)
-              info("frame", "prologue (frame-setup)");
-            if (mi.flags & MIR_FRAME_DESTROY)
-              info("frame", "epilogue (frame-destroy)");
-          } else if (u.links.padding.size() > i && u.links.padding[i]) {
-            info("padding", "alignment added by the assembler");
-          }
+          if (u32 mfi = u.links.fn.empty() ? NONE : u.links.fn[it->second]; mfi != NONE && u.links.inst[i] != NONE)
+            info("MIR", u.mir.functions[mfi].insts[u.links.inst[i]].opcode);
+          if (!o.note.empty())
+            info(m.kind == MC_DATA ? "data" : REASON_NAMES[m.reason], o.note);
           m.info_count = u32(r.infos.size()) - m.info_first;
           r.mc_lines.push_back(m);
         }

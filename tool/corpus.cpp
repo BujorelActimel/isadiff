@@ -127,6 +127,8 @@ std::string evaluate(const Result &r, const Check &c, u32 target) {
   std::vector<std::string> got;
   for (u32 i = ft->mc_first; i < ft->mc_first + ft->mc_count; ++i) {
     const McLine &m = r.mc_lines[i];
+    if (m.kind != MC_CODE) // data entries point to their user, but aren't its code
+      continue;
     for (u32 l : ir)
       if (m.ir == l)
         got.push_back(first_word(r.view(m.text)));

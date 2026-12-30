@@ -3,6 +3,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace isadiff {
 
@@ -111,6 +112,102 @@ std::vector<IrFate> ir_fates(const SideTable &st, const Attribution &a) {
       f.why = "no code, and none of its users has code";
   }
   return fate;
+}
+
+namespace {
+
+bool starts(llvm::StringRef s, llvm::StringRef prefix) { return s.starts_with(prefix); }
+
+// A move of an immediate (a constant), as printed: li, lui, movs r0, #1, movw, mov.w r3, #-1 ...
+bool moves_constant(const MInsn &in) {
+  llvm::StringRef m = in.mnemonic, ops = in.operands;
+  if (m == "li" || m == "c.li" || m == "lui" || m == "c.lui" || m.starts_with("movw") || m.starts_with("movt"))
+    return true;
+  if (ops.contains('#') || ops.contains('$')) // Arm/AArch64 "#imm", x86 "$imm"
+    return true;
+  llvm::StringRef last = ops.rsplit(',').second.trim();
+  return !last.empty() && (last[0] == '-' || (last[0] >= '0' && last[0] <= '9'));
+}
+
+} // namespace
+
+std::vector<Origin> classify_origins(const UnitData &u) {
+  const Machine &m = u.machine;
+  std::vector<Origin> out(m.insns.size());
+  for (u32 fi = 0; fi < m.functions.size(); ++fi) {
+    const MFunction &f = m.functions[fi];
+    u32 mfi = u.links.fn.empty() ? NONE : u.links.fn[fi];
+    const MirFunction *mf = mfi == NONE ? nullptr : &u.mir.functions[mfi];
+
+    // Who uses each literal pool slot and jump table (their IR IDs).
+    std::unordered_map<int, u32> const_user, table_user;
+    if (mf)
+      for (const MirInst &mi : mf->insts)
+        if (mi.id && mi.opcode != "CONSTPOOL_ENTRY" && !starts(mi.opcode, "JUMPTABLE_")) {
+          if (mi.const_index >= 0)
+            const_user.try_emplace(mi.const_index, mi.id);
+          if (mi.jump_table >= 0)
+            table_user.try_emplace(mi.jump_table, mi.id);
+        }
+
+    for (u32 i = f.first; i < f.first + f.count; ++i) {
+      const MInsn &in = m.insns[i];
+      Origin &o = out[i];
+      const MirInst *mi = mf && u.links.inst[i] != NONE ? &mf->insts[u.links.inst[i]] : nullptr;
+      u32 id = u.attr.ids[i];
+      if (in.data) {
+        if (mi && mi->opcode == "CONSTPOOL_ENTRY" && const_user.count(mi->const_index))
+          o.owner_id = const_user[mi->const_index], o.note = "literal pool entry";
+        else if (mi && starts(mi->opcode, "JUMPTABLE_") && table_user.count(mi->jump_table))
+          o.owner_id = table_user[mi->jump_table], o.note = "jump table";
+        continue;
+      }
+      // Spills and reloads: a stack-slot access the register allocator added.
+      if (mi)
+        for (const MirMem &mem : mi->mem)
+          if (const MirStackObject *so = stack_object(*mf, mem); so && so->spill_slot && !so->fixed &&
+                                                                    !(mi->flags & (MIR_FRAME_SETUP | MIR_FRAME_DESTROY))) {
+            o.reason = mem.store ? REASON_SPILL : REASON_RELOAD;
+            o.note = std::string(mem.store ? "store to" : "load from") + " spill slot %stack." + std::to_string(so->id);
+            if (id) { // the location was copied from a neighbour: not the IR's own code
+              o.copied_id = id;
+              o.note += "; location copied from IR id " + std::to_string(id);
+            }
+          }
+      if (o.reason != REASON_NONE || id)
+        continue;
+
+      if (u.links.padding.size() > i && u.links.padding[i])
+        o.reason = REASON_PADDING, o.note = "alignment added by the assembler";
+      else if (starts(f.name, "OUTLINED_FUNCTION_") || starts(in.target, "OUTLINED_FUNCTION_") ||
+               (mi && llvm::StringRef(mi->text).contains("@OUTLINED_FUNCTION_"))) // also both halves of auipc + jalr
+        o.reason = REASON_OUTLINED, o.note = "machine outliner (it drops IR locations)";
+      else if (mi && (mi->flags & MIR_FRAME_SETUP))
+        o.reason = REASON_FRAME, o.note = "prologue (frame-setup)";
+      else if (mi && (mi->flags & MIR_FRAME_DESTROY))
+        o.reason = REASON_FRAME, o.note = "epilogue (frame-destroy)";
+      else if (starts(in.target, ".LJTI") || (mi && std::any_of(mi->mem.begin(), mi->mem.end(), [](const MirMem &x) {
+                                                return x.base == MEM_JUMP_TABLE;
+                                              })))
+        o.reason = REASON_JUMP_TABLE, o.note = "jump table address or load";
+      else if (mi && std::any_of(mi->mem.begin(), mi->mem.end(), [](const MirMem &x) { return x.base == MEM_CONST_POOL; }))
+        o.reason = REASON_CONST_POOL, o.note = "load from the literal pool";
+      else if (in.cls == CLASS_BRANCH || in.cls == CLASS_RET || in.mnemonic == "it" ||
+               llvm::StringRef(in.mnemonic).starts_with("it") && in.mnemonic.size() <= 4)
+        o.reason = REASON_LAYOUT, o.note = "control flow added by code generation (block placement, if-conversion)";
+      else if ((in.cls == CLASS_MOVE && moves_constant(in)) || in.mnemonic == "lui" || in.mnemonic == "c.lui")
+        o.reason = REASON_CONSTANT, o.note = "constant materialized for several uses (or a phi's constant input)";
+      else if (in.cls == CLASS_MOVE || starts(in.mnemonic, "cm.mv")) // cm.mvsa01 / cm.mva01s: Zcmp register pair moves
+        o.reason = REASON_COPY, o.note = "register copy (calling convention, phi resolution)";
+      else if (mi) // real computation whose location a pass dropped; MIR still knows the IR block
+        o.reason = REASON_DROPPED,
+        o.note = "IR location dropped by code generation (hoisted, sunk or merged); from IR block " +
+                 mf->blocks[mi->block].ir_block;
+      else
+        o.reason = REASON_UNKNOWN;
+    }
+  }
+  return out;
 }
 
 std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &u, const std::string &mir) {
