@@ -218,19 +218,24 @@ std::string load_unit(const std::string &object, const std::string &sidetable, U
     err = load_lines(u.obj, u.lines);
   if (!err.empty())
     return err;
-  // All functions of a module normally share cpu and features; take the first.
+  // The target to disassemble for: the MIR's module if there is one (in
+  // same-IR mode the side table is the reference target's), else the side
+  // table's. All functions of a module normally share cpu and features.
+  if (!mir.empty())
+    if (std::string e = load_mir(mir, u.mir); !e.empty())
+      return e;
+  std::string triple = u.st.triple;
   std::string cpu = u.st.functions.empty() ? "" : u.st.functions[0].cpu;
   std::string features = u.st.functions.empty() ? "" : u.st.functions[0].features;
-  err = make_disassembler(u.st.triple, cpu, features, u.dis);
+  if (!u.mir.triple.empty())
+    triple = u.mir.triple, cpu = u.mir.cpu, features = u.mir.features;
+  err = make_disassembler(triple, cpu, features, u.dis);
   if (!err.empty())
     return err;
   disassemble_functions(u.obj, u.dis, u.machine);
   attribute(u.obj, u.lines, u.machine, u.st, u.attr);
-  if (!mir.empty()) {
-    if (std::string e = load_mir(mir, u.mir); !e.empty())
-      return e;
+  if (!mir.empty())
     link_mir(u.machine, u.attr, u.mir, u.links);
-  }
   return "";
 }
 

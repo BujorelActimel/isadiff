@@ -303,7 +303,7 @@ Report check_accounting(const Build &b, bool table) {
   for (const Unit &u : b.units) {
     std::string what = b.config.sources[u.source] + " (" + b.config.targets[u.target].name + ")";
     UnitData d;
-    if (std::string err = load_unit(u.object, u.sidetable, d); !err.empty()) {
+    if (std::string err = load_unit(u.object, u.sidetable, d, u.mir); !err.empty()) {
       r.ok = false;
       r.text += "error: " + what + ": " + err + "\n";
       continue;

@@ -163,6 +163,15 @@ std::string load_mir(const std::string &path, Mir &out) {
     return "cannot read " + path + ": " + buf.getError().message();
   StringRef text = (*buf)->getBuffer();
 
+  // The target of the embedded IR module.
+  auto quoted_after = [&](StringRef key) {
+    size_t p = text.find(key);
+    return p == StringRef::npos ? std::string() : text.substr(p + key.size()).split('"').first.str();
+  };
+  out.triple = quoted_after("target triple = \"");
+  out.cpu = quoted_after("\"target-cpu\"=\"");
+  out.features = quoted_after("\"target-features\"=\"");
+
   // Debug locations of the embedded IR module: "!18 = !DILocation(line: 7, ...)".
   // For stamped code, the line is the IR ID.
   std::unordered_map<u32, u32> lines;

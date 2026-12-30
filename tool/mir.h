@@ -56,6 +56,7 @@ struct MirFunction {
 };
 
 struct Mir {
+  std::string triple, cpu, features; // of the embedded IR module (its first function)
   std::vector<MirFunction> functions;
 };
 
