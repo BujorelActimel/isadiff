@@ -28,6 +28,7 @@ Line :: struct {
 	kind:   u8, // format.Ir_Kind / format.Mc_Kind (0 for source)
 	text_w, tag_w: f32, // measured once
 	refs:   []u32, // in a shared IR pane: the line on each target (format.NONE: none)
+	full:   cstring, // the text as LLVM prints it, when that is several lines (switch)
 	jump:   int, // machine code: 1 + the line a branch goes to; 0: none
 	lane:   int, // the jump arrow's lane
 	target: bool, // some branch goes here
@@ -158,7 +159,8 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 				id := ""
 				for x in l.info_first ..< l.info_first + l.info_count do if format.str(r, r.infos[x].label) == "id" do id = format.str(r, r.infos[x].value)
 				line := Line{
-					text = cstr(fmt.tprintf("%s%s", l.kind == .Inst ? "  " : "", format.str(r, l.text))),
+					text = cstr(fmt.tprintf("%s%s", l.kind == .Inst ? "  " : "", one_line(format.str(r, l.text)))),
+					full = strings.contains(format.str(r, l.text), "\n") ? cstr(format.str(r, l.text)) : nil,
 					gutter = cstr(fmt.tprintf("%4s", id)), group = l.group, ref = i, kind = u8(l.kind), colour = TEXT,
 				}
 				if shared_ir {
@@ -695,4 +697,18 @@ overview_scroll :: proc(p: ^Pane, y, bottom: f32) {
 	scale := min(o.height / f32(n), 4)
 	visible := (bottom - header_h) / line_h
 	p.scroll = clamp((y - o.y) / scale - visible / 2, 0, f32(max(0, n - 1)))
+}
+
+// An instruction LLVM prints over several lines (a switch and its cases) on
+// one line: each line break and the indentation after it become one space.
+one_line :: proc(s: string) -> string {
+	if !strings.contains(s, "\n") do return s
+	b := strings.builder_make(context.temp_allocator)
+	for part, i in strings.split_lines(s, context.temp_allocator) {
+		t := strings.trim_space(part)
+		if t == "" do continue
+		if i > 0 do strings.write_byte(&b, ' ')
+		strings.write_string(&b, t)
+	}
+	return strings.to_string(b)
 }

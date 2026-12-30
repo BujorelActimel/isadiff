@@ -85,5 +85,9 @@ expect zoom "^text size: 18$"
 [ "$(grep -c '^selected: rv32 machine code.*srli' "$work/zoom.out")" = 2 ] || { echo "FAIL: zoom: the selection did not survive"; fail=1; }
 [ "$(tail -n +2 "$work/zoom.out" | grep -c '^text size: 14$')" -ge 1 ] || { echo "FAIL: zoom: Cmd+0 did not reset"; fail=1; }
 
+# A switch (printed by LLVM over several lines) is one line in the IR pane (#70).
+run switch switch_table "wait 3" "line IR | switch i32" "wait 1" "dump" "quit" > /dev/null
+expect switch "^selected: IR.*switch i32 %x, label %return \[ i32 0, label %sw.bb i32 1.* \]$"
+
 [ $fail -eq 0 ] && echo ok
 exit $fail

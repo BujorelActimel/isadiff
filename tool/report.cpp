@@ -24,6 +24,26 @@ void add(std::string &out, const char *fmt, ...) {
 
 std::string view(const Result &r, Str s) { return std::string(r.view(s)); }
 
+// An instruction LLVM prints over several lines (a switch and its cases) on
+// one line.
+std::string one_line(const std::string &s) {
+  std::string out;
+  bool space = false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\n') {
+      while (i + 1 < s.size() && s[i + 1] == ' ')
+        ++i;
+      space = true;
+      continue;
+    }
+    if (space && !out.empty())
+      out += ' ';
+    space = false;
+    out += s[i];
+  }
+  return out;
+}
+
 double coverage(const Bytes &b) {
   u32 code = b.total - b.data;
   return code ? 100.0 * b.attributed / code : 100.0;
@@ -228,7 +248,7 @@ std::string report_function(const Result &r, const std::string &name) {
       add(out, "  %6llx %2u  %-34s", (unsigned long long)m.addr, m.size, view(r, m.text).c_str());
       if (m.ir != NONE) {
         const IrLine &ir = r.ir_lines[m.ir];
-        add(out, "  %s", view(r, ir.text).c_str());
+        add(out, "  %s", one_line(view(r, ir.text)).c_str());
         if (ir.loc != NONE)
           add(out, "  (%s)", loc(r, ir.loc).c_str());
       } else {
@@ -244,7 +264,7 @@ std::string report_function(const Result &r, const std::string &name) {
         continue;
       if (!header)
         add(out, "  IR without machine code:\n"), header = true;
-      add(out, "    %-11s %s", STATE_NAMES[ir.state], view(r, ir.text).c_str());
+      add(out, "    %-11s %s", STATE_NAMES[ir.state], one_line(view(r, ir.text)).c_str());
       if (ir.loc != NONE)
         add(out, "  (%s)", loc(r, ir.loc).c_str());
       add(out, "\n");

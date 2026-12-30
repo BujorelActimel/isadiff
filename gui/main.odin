@@ -419,6 +419,8 @@ main :: proc() {
 					tip := "this line's code is in several places (click to go to the next):"
 					for s in st.sites[l.ref] do tip = fmt.tprintf("%s\n  %s", tip, site_text(&st.result, s))
 					tooltip(fmt.ctprintf("%s", tip), mouse, panes_w)
+				} else if l.full != nil {
+					tooltip(l.full, mouse, panes_w) // a switch with its cases, one per line
 				} else if l.text_w > text_room(p, l) {
 					tooltip(l.text, mouse, panes_w)
 				}
