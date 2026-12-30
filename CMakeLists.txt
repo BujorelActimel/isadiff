@@ -135,3 +135,9 @@ if(ODIN)
   add_test(NAME gui-format COMMAND ${ODIN} test gui/format -out:${CMAKE_BINARY_DIR}/bin/test-gui-format
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# The evaluation table: docs/evaluation.md and .csv (needs Embench).
+add_custom_target(eval
+  COMMAND bash ${CMAKE_SOURCE_DIR}/tests/embench/eval.sh $<TARGET_FILE:isadiff> "${ISADIFF_EMBENCH_DIR}"
+    "${ISADIFF_EMBENCH_FLAGS}" ${CMAKE_BINARY_DIR}/eval ${CMAKE_SOURCE_DIR}/docs
+  DEPENDS isadiff isadiff-pass USES_TERMINAL)

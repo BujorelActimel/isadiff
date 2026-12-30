@@ -1,0 +1,8 @@
+## Compared with the feasibility experiment
+
+An experiment before isadiff (debugify IDs on one linked module per benchmark, the same targets and flags) reported:
+
+- **80–98% of code bytes with an exact IR ID.** That was too high: its analysis read `llvm-objdump -l`, which prints no line-0 rows, and carried the last printed line forward, so code without an origin was credited to its predecessor. With the same carry-forward rule, isadiff's attribution reproduces those numbers (10 of 12 exactly, the rest within 1.4 points; `tests/attribute`). The exact share is the `exact` column above. On Cortex-M33 it is a little lower still, because about half of Arm's spill code carries a neighbour's location and isadiff counts it as spill code (`docs/findings.md`).
+- **95–99% of IR IDs with code on Arm also have code on RISC-V (same IR).** isadiff measures 91–99% (`same-IR overlap`, m33 rows). The two lower benchmarks, picojpeg and qrduino, have the most machine-outlined code; the outliner drops IR locations, differently on each target.
+- **Arm code from RISC-V's IR is within a few bytes of Arm code from its own IR** (picojpeg 5930 vs 5922 B in the experiment). isadiff: picojpeg 5934 vs 5926 B, qrduino 4986 vs 4978 B, statemate 2724 vs 2728 B, the others equal (`tests/same_ir`): back end and ISA dominate the size difference, not the middle end.
+- **In nettle-sha256, Arm folds 128 rotates (`fshl`) and 32 right shifts into the shifted operand of another instruction**, which RISC-V executes separately (`rori`, `srli`). isadiff (own IR per target): on Cortex-M33, 128 `fshl` and 35 `lshr` are `folded`; on RV32 all 208 `fshl` have code. A typical group: Arm `eor.w r2, r2, r5, ror #13` (4 B) against RISC-V `rori` + `xor` (6 B).
