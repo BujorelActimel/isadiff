@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
 
@@ -89,6 +89,12 @@ add_executable(test_compare tests/identity/test_compare.cpp)
 target_link_libraries(test_compare PRIVATE isadiff_core)
 add_test(NAME identity COMMAND bash ${CMAKE_SOURCE_DIR}/tests/identity/run.sh
   $<TARGET_FILE:isadiff> $<TARGET_FILE:test_compare> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/identity
+  "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
+
+add_executable(test_attribute tests/attribute/test_attribute.cpp)
+target_link_libraries(test_attribute PRIVATE isadiff_core)
+add_test(NAME attribute COMMAND bash ${CMAKE_SOURCE_DIR}/tests/attribute/run.sh
+  $<TARGET_FILE:isadiff> $<TARGET_FILE:test_attribute> ${CMAKE_BINARY_DIR}/tests/attribute
   "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
 
 add_executable(test_format tests/format/test_format.cpp)
