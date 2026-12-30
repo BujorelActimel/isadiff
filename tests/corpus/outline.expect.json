@@ -1,0 +1,6 @@
+{"function": "outline_a", "checks": [
+  {"src_line": 6, "ir_opcode": "store", "count": 3},
+  {"src_line": 5, "ir_opcode": "mul", "count": 4},
+  {"no_origin_reasons_subset": ["outlined", "frame", "copy"], "pending": "#19"},
+  {"function": "OUTLINED_FUNCTION_0", "no_origin_reasons_subset": ["outlined"], "pending": "#19"}
+]}
