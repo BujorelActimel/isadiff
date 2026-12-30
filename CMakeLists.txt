@@ -111,6 +111,9 @@ find_program(ODIN odin)
 add_test(NAME report COMMAND bash ${CMAKE_SOURCE_DIR}/tests/report/run.sh
   $<TARGET_FILE:isadiff> ${CMAKE_BINARY_DIR}/tests/report "${ODIN}")
 
+add_test(NAME mir COMMAND bash ${CMAKE_SOURCE_DIR}/tests/mir/run.sh
+  $<TARGET_FILE:isadiff> $<TARGET_FILE:test_compare> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/mir)
+
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
 add_test(NAME format COMMAND test_format ${CMAKE_SOURCE_DIR}/tests/format)
