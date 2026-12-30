@@ -35,6 +35,10 @@ Report account(const UnitData &u, const std::string &what, bool table);
 // Accounting for every unit of a build.
 Report check_accounting(const Build &b, bool table);
 
+// MIR linking: how many final instructions of every unit are linked to the
+// MIR instruction they came from (with matching IR IDs); lists the others.
+Report check_mir(const Build &b);
+
 // Code identity: compiles every unit again without the pass plugin (same
 // flags otherwise) and compares every allocated section and every function
 // and object size. A difference names the section, offset and instruction.

@@ -113,7 +113,7 @@ std::vector<IrFate> ir_fates(const SideTable &st, const Attribution &a) {
   return fate;
 }
 
-std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &u) {
+std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &u, const std::string &mir) {
   std::string err = load_object(object, u.obj);
   if (err.empty())
     err = load_sidetable(sidetable, u.st);
@@ -129,6 +129,11 @@ std::string load_unit(const std::string &object, const std::string &sidetable, U
     return err;
   disassemble_functions(u.obj, u.dis, u.machine);
   attribute(u.obj, u.lines, u.machine, u.st, u.attr);
+  if (!mir.empty()) {
+    if (std::string e = load_mir(mir, u.mir); !e.empty())
+      return e;
+    link_mir(u.machine, u.attr, u.mir, u.links);
+  }
   return "";
 }
 

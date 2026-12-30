@@ -147,10 +147,10 @@ int main(int argc, char **argv) {
     llvm::outs() << report_summary(r);
     return 0;
   }
-  if (args[0] == "check" && args.size() > 1 && (args[1] == "--identity" || args[1] == "--accounting")) {
+  if (args[0] == "check" && args.size() > 1 && (args[1] == "--identity" || args[1] == "--accounting" || args[1] == "--mir")) {
     if (int rc = build({args.begin() + 2, args.end()}, b, opt))
       return rc;
-    Report r = args[1] == "--identity" ? check_identity(b) : check_accounting(b, /*table=*/true);
+    Report r = args[1] == "--identity" ? check_identity(b) : args[1] == "--mir" ? check_mir(b) : check_accounting(b, /*table=*/true);
     (r.ok ? llvm::outs() : llvm::errs()) << r.text;
     return r.ok ? 0 : 1;
   }

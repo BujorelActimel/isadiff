@@ -4,6 +4,7 @@
 
 #include "lines.h"
 #include "machine.h"
+#include "mir.h"
 #include "sidetable.h"
 
 #include <string>
@@ -44,12 +45,16 @@ struct UnitData {
   Disassembler dis;
   Machine machine;
   Attribution attr;
+  Mir mir;        // empty if the unit has no MIR file
+  MirLinks links; // machine instruction -> MIR instruction
 };
 
 // Loads the object and side table, disassembles (configured from the side
-// table's triple and the functions' cpu/features) and attributes.
+// table's triple and the functions' cpu/features), attributes, and, if a MIR
+// file is given, reads it and links it to the machine instructions.
 // Returns "" on success, else an error.
-std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &out);
+std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &out,
+                      const std::string &mir = "");
 
 // "file:line:col" of a side-table location (with the file's name only), or "".
 std::string loc_string(const SideTable &st, int loc);

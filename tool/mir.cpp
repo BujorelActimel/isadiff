@@ -1,5 +1,7 @@
 #include "mir.h"
 
+#include "attribute.h"
+
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -224,6 +226,107 @@ std::string load_mir(const std::string &path, Mir &out) {
   }
   flush();
   return "";
+}
+
+namespace {
+
+// How many final instructions a MIR instruction becomes at emission, for the
+// pseudos the asm printer expands (docs/mir.md). 1 if not listed. Each entry
+// is exercised by the corpus; a missing one shows up as unlinked
+// instructions in `isadiff check --mir`.
+u32 expansion(StringRef op) {
+  static const std::unordered_map<std::string, u32> table = {
+      {"PseudoCALL", 2}, // RISC-V call: auipc + jalr (tests/corpus/spill.c)
+      {"PseudoTAIL", 2}, // RISC-V tail call: auipc + jr (tests/corpus/tail_call.c)
+      {"PseudoCALLReg", 2}, // RISC-V call to an outlined function: auipc t0 + jalr t0 (tests/corpus/outline.c)
+  };
+  auto it = table.find(op.str());
+  return it == table.end() ? 1 : it->second;
+}
+
+// MIR instructions that become data in the function: their size is the last
+// numeric operand ("CONSTPOOL_ENTRY 0, %const.0, 4", "JUMPTABLE_TBB 0, %jump-table.0, 8").
+bool data_size(const MirInst &in, u32 &size) {
+  StringRef op = in.opcode;
+  if (op != "CONSTPOOL_ENTRY" && !op.starts_with("JUMPTABLE_"))
+    return false;
+  StringRef last = StringRef(in.text).rsplit(',').second.trim();
+  return !last.getAsInteger(10, size);
+}
+
+bool is_nop(StringRef mnemonic) { return mnemonic == "nop" || mnemonic == "c.nop" || mnemonic == "nop.w"; }
+
+} // namespace
+
+void link_mir(const Machine &m, const Attribution &a, const Mir &mir, MirLinks &out) {
+  out = MirLinks{};
+  out.fn.assign(m.functions.size(), NONE);
+  out.inst.assign(m.insns.size(), NONE);
+  out.padding.assign(m.insns.size(), false);
+  std::unordered_map<std::string, u32> by_name;
+  for (u32 i = 0; i < mir.functions.size(); ++i)
+    by_name[mir.functions[i].name] = i;
+
+  for (u32 fi = 0; fi < m.functions.size(); ++fi) {
+    const MFunction &f = m.functions[fi];
+    auto it = by_name.find(f.name);
+    u32 end = f.first + f.count, k = f.first;
+    auto where = [&](u32 i) {
+      char buf[32];
+      std::snprintf(buf, sizeof buf, "+0x%llx: ", (unsigned long long)(m.insns[i].offset - f.offset));
+      return f.name + buf + text(m.insns[i]);
+    };
+    if (it == by_name.end()) {
+      for (u32 i = f.first; i < end; ++i)
+        out.unlinked.push_back(where(i) + ": no MIR function");
+      out.total += f.count;
+      continue;
+    }
+    out.fn[fi] = it->second;
+    const MirFunction &mf = mir.functions[it->second];
+
+    for (u32 mi = 0; mi < mf.insts.size() && k < end; ++mi) {
+      const MirInst &in = mf.insts[mi];
+      if (!in.emits)
+        continue;
+      // Alignment padding the assembler inserted (not in MIR).
+      while (k < end && !m.insns[k].data && is_nop(m.insns[k].mnemonic) && !StringRef(in.opcode).contains("NOP") &&
+             !StringRef(in.opcode).contains("HINT"))
+        out.padding[k++] = true;
+      u32 size = 0;
+      if (data_size(in, size)) {
+        for (u32 bytes = 0; bytes < size && k < end && m.insns[k].data; ++k)
+          bytes += m.insns[k].size, out.inst[k] = mi;
+        continue;
+      }
+      for (u32 n = expansion(in.opcode); n > 0 && k < end; --n, ++k)
+        out.inst[k] = mi;
+    }
+    for (; k < end; ++k) // left over: padding, or not explained by MIR
+      if (!m.insns[k].data && is_nop(m.insns[k].mnemonic))
+        out.padding[k] = true;
+
+    for (u32 i = f.first; i < end; ++i) {
+      if (out.padding[i])
+        continue;
+      ++out.total;
+      if (out.inst[i] == NONE) {
+        out.unlinked.push_back(where(i) + ": no MIR instruction left");
+        continue;
+      }
+      const MirInst &in = mf.insts[out.inst[i]];
+      // The line table ignores the locations of frame-setup instructions
+      // (LLVM's DwarfDebug), so for them the object always says 0.
+      u32 id = in.flags & MIR_FRAME_SETUP ? 0 : in.id;
+      if (!m.insns[i].data && id != a.ids[i]) {
+        out.unlinked.push_back(where(i) + ": MIR " + in.opcode + " has ID " + std::to_string(id) +
+                               ", the line table " + std::to_string(a.ids[i]));
+        out.inst[i] = NONE;
+        continue;
+      }
+      ++out.linked;
+    }
+  }
 }
 
 const MirStackObject *stack_object(const MirFunction &f, const MirMem &m) {

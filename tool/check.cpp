@@ -274,6 +274,29 @@ Report account(const UnitData &u, const std::string &what, bool table) {
   return r;
 }
 
+Report check_mir(const Build &b) {
+  Report r;
+  u64 linked = 0, total = 0;
+  for (const Unit &u : b.units) {
+    std::string what = b.config.sources[u.source] + " (" + b.config.targets[u.target].name + ")";
+    UnitData d;
+    if (std::string err = load_unit(u.object, u.sidetable, d, u.mir); !err.empty()) {
+      r.ok = false;
+      r.text += "error: " + what + ": " + err + "\n";
+      continue;
+    }
+    linked += d.links.linked, total += d.links.total;
+    for (const std::string &s : d.links.unlinked)
+      r.text += what + ": " + s + "\n";
+  }
+  char line[128];
+  std::snprintf(line, sizeof line, "MIR: %llu of %llu instructions linked (%.2f%%)\n", (unsigned long long)linked,
+                (unsigned long long)total, total ? 100.0 * linked / total : 100.0);
+  r.text += line;
+  r.ok &= total == 0 || linked * 1000 >= total * 995; // at least 99.5%
+  return r;
+}
+
 Report check_accounting(const Build &b, bool table) {
   Report r;
   u64 functions = 0;

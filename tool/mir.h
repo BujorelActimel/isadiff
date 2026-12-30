@@ -65,4 +65,23 @@ std::string load_mir(const std::string &path, Mir &out);
 // The stack object a memory operand refers to, or nullptr.
 const MirStackObject *stack_object(const MirFunction &f, const MirMem &m);
 
+struct Machine;
+struct Attribution;
+
+// Which MIR instruction each final machine instruction came from.
+struct MirLinks {
+  std::vector<u32> fn;      // per Machine::functions: index into Mir::functions, or NONE
+  std::vector<u32> inst;    // per Machine::insns: index into its MirFunction::insts, or NONE
+  std::vector<bool> padding; // per Machine::insns: alignment padding the assembler added
+  u64 linked = 0, total = 0; // instructions linked with matching IR IDs, of all non-padding ones
+  std::vector<std::string> unlinked; // "function+0x12: text: why"
+};
+
+// Walks each function's emitting MIR instructions (in layout order) along
+// its final instructions (in address order). A MIR instruction covers one
+// final instruction, or several for pseudos expanded at emission, or its
+// size in data bytes (literal pools, inline jump tables). A link counts only
+// when both sides carry the same IR ID.
+void link_mir(const Machine &m, const Attribution &a, const Mir &mir, MirLinks &out);
+
 } // namespace isadiff
