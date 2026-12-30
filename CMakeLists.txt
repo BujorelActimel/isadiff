@@ -129,6 +129,9 @@ add_test(NAME rust COMMAND bash ${CMAKE_SOURCE_DIR}/tests/rust/run.sh
   $<TARGET_FILE:isadiff> ${LLVM_TOOLS_BINARY_DIR} ${CMAKE_BINARY_DIR}/tests/rust)
 set_tests_properties(rust PROPERTIES SKIP_RETURN_CODE 77) # no rustc or no embedded targets
 
+add_test(NAME link COMMAND bash ${CMAKE_SOURCE_DIR}/tests/link/run.sh
+  $<TARGET_FILE:isadiff> ${CMAKE_BINARY_DIR}/tests/link "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
+
 add_executable(test_format tests/format/test_format.cpp)
 target_link_libraries(test_format PRIVATE isadiff_core)
 add_test(NAME format COMMAND test_format ${CMAKE_SOURCE_DIR}/tests/format)

@@ -56,3 +56,13 @@ Compilations run in parallel, one per core. If any fail, the build fails and pri
 ```
 
 - **Rust** (and other front ends) through IR files: `rustc --emit=llvm-bc -C opt-level=z -C debuginfo=1 --target <target>` per target, then the `.bc` files as above. The LLVM major version of the front end must match the plugin's (rustc 1.100 uses LLVM 23).
+
+## Linked images
+
+With `"link_flags": [...]` (or `"link": true`), the driver also links each target's objects into `<out>/<target>/image.elf` with `clang <target flags> -fuse-ld=lld <objects> <link_flags>` (plus the target's own `link_flags`), and the analysis runs on the image instead of the objects: each unit's functions are found in the image (by name; for same-named static functions, by the line table, whose stamped file names the unit's source), attributed with that unit's side table and MIR. What linking changes becomes visible:
+
+- **relaxation** (RISC-V): a call `auipc` + `jalr` becomes `jal`, address pairs shrink; each function's bytes saved against its object are in the result (`relaxed bytes` on the function's label) and `isadiff report` lists them per target;
+- **removed functions** (`--gc-sections`): their IR is shown with the note `removed`;
+- the accounting checks the image as a whole: bytes between functions must be padding (zeros, nops, or lld's fill).
+
+Startup code, a linker script and libraries go into `link_flags`, e.g. `["-nostdlib", "-T", "board.ld", "crt0.o"]`. For a quick look without them, `["-nostdlib", "-Wl,--unresolved-symbols=ignore-all", "-Wl,--no-gc-sections"]` links anyway (undefined calls go to address 0, which makes calls to them look more relaxable than in a real image).
