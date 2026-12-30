@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 namespace isadiff {
 
@@ -86,13 +87,21 @@ std::string report_summary(const Result &r) {
   // Same IR: groups are IR instructions; how many with code on the first
   // target also have code on each other target.
   if (r.meta.mode == MODE_SAME_IR && nt > 1) {
+    // Per IR instruction (function, ID), not per group: a group can join
+    // several instructions (e.g. one folded into another on one target).
+    std::vector<std::set<std::pair<u32, std::string>>> with_code(nt);
+    for (const IrLine &l : r.ir_lines) {
+      if (l.kind != IR_INST || (l.state != STATE_CODE && l.state != STATE_TARGET_ONLY))
+        continue;
+      for (u32 k = l.info_first; k < l.info_first + l.info_count; ++k)
+        if (r.view(r.infos[k].label) == "id")
+          with_code[l.target].insert({l.function, view(r, r.infos[k].value)});
+    }
     add(out, "\nsame IR (from %s):\n", view(r, r.targets[0].name).c_str());
     for (size_t t = 1; t < nt; ++t) {
-      u32 first = 0, both = 0, only = 0;
-      for (u32 g = 0; g < r.groups.size(); ++g) {
-        bool a = r.group_bytes[g * nt] > 0, b = r.group_bytes[g * nt + t] > 0;
-        first += a, both += a && b, only += b && !a;
-      }
+      u32 first = u32(with_code[0].size()), both = 0, only = 0;
+      for (const auto &x : with_code[t])
+        (with_code[0].count(x) ? both : only) += 1;
       std::string a = view(r, r.targets[0].name), b = view(r, r.targets[t].name);
       add(out, "  %s: %u IR instructions with code, %u of them also on %s (%.1f%%)\n", a.c_str(), first, both, b.c_str(),
           first ? 100.0 * both / first : 100.0);
