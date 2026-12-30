@@ -230,6 +230,8 @@ source_pane :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 	order := make([dynamic]u32, context.temp_allocator)
 	line_group := make(map[u64]u32, context.temp_allocator) // (file, line) -> group
 	own := format.NONE
+	used := make(map[u64]bool, context.temp_allocator) // (file, line) the IR points at
+	body_lo, body_hi, body_file: u32 = 0, 0, format.NONE
 	for l in r.ir_lines {
 		if l.function != f || l.loc == format.NONE do continue
 		for x := l.loc; x != format.NONE; x = r.locs[x].inlined_at {
@@ -239,6 +241,13 @@ source_pane :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 			if !seen {rg = {loc.line, loc.line}; append(&order, loc.file)}
 			ranges[loc.file] = {min(rg.lo, loc.line), max(rg.hi, loc.line)}
 			if r.locs[x].inlined_at == format.NONE && own == format.NONE do own = loc.file
+			used[u64(loc.file) << 32 | u64(loc.line)] = true
+			if r.locs[x].inlined_at == format.NONE && x == l.loc {
+				// The function's own body: shown whole.
+				body_lo = body_lo == 0 ? loc.line : min(body_lo, loc.line)
+				body_hi = max(body_hi, loc.line)
+				body_file = loc.file
+			}
 		}
 	}
 	// A line shows the group of its first instruction with code; a call site,
@@ -258,7 +267,31 @@ source_pane :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 		rg := ranges[file]
 		path := format.str(r, fl.path)
 		append(&src.lines, Line{text = cstr(fmt.tprintf("%s%s", filepath.base(path), file == own ? "" : "  (inlined from here)")), colour = BLOCK, group = format.NONE, ref = format.NONE})
-		for n in max(1, rg.lo - 1) ..= min(fl.line_count, rg.hi + 1) {
+		lo, hi := max(1, rg.lo - 1), min(fl.line_count, rg.hi + 1)
+		// Lines with code (and one line around them), the whole body of the
+		// function itself; other gaps longer than two lines collapse.
+		shown := make([]bool, hi - lo + 1, context.temp_allocator)
+		for n in lo ..= hi {
+			k := u64(file) << 32
+			near := used[k | u64(n)] || used[k | u64(n + 1)] || (n > 1 && used[k | u64(n - 1)])
+			body := file == body_file && n + 1 >= body_lo && n <= body_hi + 1
+			shown[n - lo] = near || body
+		}
+		for i := 0; i < len(shown); {
+			if shown[i] {i += 1; continue}
+			j := i
+			for j < len(shown) && !shown[j] do j += 1
+			if j - i <= 2 && i > 0 && j < len(shown) do for k in i ..< j do shown[k] = true
+			i = j
+		}
+		for n := lo; n <= hi; n += 1 {
+			if !shown[n - lo] {
+				gap := n
+				for gap <= hi && !shown[gap - lo] do gap += 1
+				append(&src.lines, Line{text = cstr(fmt.tprintf("...  (%d lines)", gap - n)), colour = DIM, group = format.NONE, ref = format.NONE})
+				n = gap - 1
+				continue
+			}
 			ref := fl.first_line + n - 1
 			line := Line{
 				text = cstr(format.str(r, r.source_lines[ref])), gutter = cstr(fmt.tprintf("%d", n)), colour = TEXT,
