@@ -68,5 +68,9 @@ run jumps loop_iv "wait 3" "dump" "quit" > /dev/null
 expect jumps "^jumps: m33 machine code .*: 1$"
 expect jumps "^jumps: rv32 machine code .*: 2$"
 
+# h opens the help window and closes it again (#46).
+run help add "wait 3" "key h" "wait 1" "dump" "key h" "wait 1" "dump" "quit" > /dev/null
+[ "$(grep -c 'windows:.* help' "$work/help.out")" = 1 ] || { echo "FAIL: help: h did not toggle the help window"; fail=1; }
+
 [ $fail -eq 0 ] && echo ok
 exit $fail
