@@ -13,7 +13,8 @@ jobs:
       - name: Install LLVM 23 (apt.llvm.org), CMake, Ninja
         run: |
           wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23
-          sudo apt-get install -y llvm-23-dev libpolly-23-dev libzstd-dev zlib1g-dev libedit-dev cmake ninja-build jq
+          sudo apt-get install -y llvm-23-dev libpolly-23-dev libzstd-dev zlib1g-dev libedit-dev cmake ninja-build jq \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev # the GUI (raylib)
 
       - name: Cache Odin
         id: odin-cache
