@@ -1,4 +1,4 @@
-{"rec":"meta","format":"isadiff-inspect","version":"0.2","tool":"isadiff test","created":"2026-12-30T00:00:00Z","mode":"per-target-ir"}
+{"rec":"meta","format":"isadiff-inspect","version":"0.3","tool":"isadiff test","created":"2026-12-30T00:00:00Z","mode":"per-target-ir"}
 {"rec":"target","name":"m33","triple":"thumbv8m.main-none-eabi","cpu":"cortex-m33","features":"","flags":"-Oz","compiler":"clang 23.1.7"}
 {"rec":"target","name":"rv32","triple":"riscv32-unknown-elf","cpu":"generic-rv32","features":"+m,+c","flags":"-Oz","compiler":"clang 23.1.7"}
 {"rec":"function","name":"add","targets":{"m33":{"total":4,"attributed":4,"data":0,"coverage":100.0,"no_origin":{}},"rv32":{"total":4,"attributed":4,"data":0,"coverage":100.0,"no_origin":{}}}}

@@ -19,7 +19,7 @@ using u64 = uint64_t;
 constexpr u32 NONE = 0xFFFFFFFF; // "no reference"
 
 constexpr u16 FORMAT_MAJOR = 0;
-constexpr u16 FORMAT_MINOR = 2;
+constexpr u16 FORMAT_MINOR = 3;
 
 // A string (or raw bytes) in the string blob.
 struct Str {
@@ -75,7 +75,8 @@ struct Loc {
 };
 
 struct Function {
-  Str name;
+  Str name;      // linkage name
+  Str demangled; // readable name (C++, Rust); "" if the same or unknown
 };
 
 // One function on one target: where its lines are and how big it is.
@@ -119,7 +120,7 @@ static_assert(sizeof(Meta) == 24);
 static_assert(sizeof(Target) == 116);
 static_assert(sizeof(File) == 16);
 static_assert(sizeof(Loc) == 16);
-static_assert(sizeof(Function) == 8);
+static_assert(sizeof(Function) == 16);
 static_assert(sizeof(FuncTarget) == 92);
 static_assert(sizeof(IrLine) == 48);
 static_assert(sizeof(McLine) == 64);

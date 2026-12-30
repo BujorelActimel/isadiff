@@ -113,6 +113,11 @@ struct Collector {
     for (const std::string &name : names) {
       FuncTarget ft;
       ft.function = function(name);
+      if (auto d = ir_fn.find(name); d != ir_fn.end()) { // readable name, from the side table
+        const std::string &dm = u.st.functions[d->second].demangled;
+        if (!dm.empty() && dm != name && r.functions[ft.function].demangled.len == 0)
+          r.functions[ft.function].demangled = r.str(dm);
+      }
       ft.target = target;
       ft.ir_first = u32(r.ir_lines.size());
       if (auto it = ir_fn.find(name); it != ir_fn.end()) {

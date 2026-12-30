@@ -111,7 +111,8 @@ Loc :: struct {
 }
 
 Function :: struct {
-	name: Str,
+	name:      Str, // linkage name
+	demangled: Str, // readable name (C++, Rust); empty if the same or unknown
 }
 
 // One function on one target: where its lines are and how big it is.
@@ -161,7 +162,7 @@ Info :: struct {
 #assert(size_of(Target) == 116)
 #assert(size_of(File) == 16)
 #assert(size_of(Loc) == 16)
-#assert(size_of(Function) == 8)
+#assert(size_of(Function) == 16)
 #assert(size_of(Func_Target) == 92)
 #assert(size_of(Ir_Line) == 48)
 #assert(size_of(Mc_Line) == 64)
@@ -330,7 +331,7 @@ validate :: proc(r: ^Result) -> string {
 		}
 	}
 	for f in r.functions {
-		if !ok_str(r, f.name) {
+		if !ok_str(r, f.name) || !ok_str(r, f.demangled) {
 			return "function: string out of range"
 		}
 	}

@@ -9,7 +9,7 @@
 
 Both carry the same facts. They describe **what to draw** (panes' lines, match groups, reasons, inspector details, byte counts), not how it was computed: side tables, relocations, MIR and line-table rows stay inside the analysis.
 
-Version: **0.2** (0.2 added the reasons `outlined`, `padding`, `constant`, `dropped`). The C++ definitions are in `tool/result.h`, the Odin ones in `gui/format/format.odin`. Example files: `tests/format/tiny.isadiff` and `tests/format/tiny.isadiff.jsonl`.
+Version: **0.3** (0.2 added the reasons `outlined`, `padding`, `constant`, `dropped`; 0.3 the functions' `demangled` names). The C++ definitions are in `tool/result.h`, the Odin ones in `gui/format/format.odin`. Example files: `tests/format/tiny.isadiff` and `tests/format/tiny.isadiff.jsonl`.
 
 ## Concepts
 
@@ -59,7 +59,7 @@ Each section is an array of `count` records of `record_size` bytes. References a
 | `FILE` | File | path: str; first_line, line_count: u32 (range in `SRCL`) |
 | `SRCL` | str | one source line |
 | `LOCS` | Loc | file, line, col, inlined_at: u32 (`inlined_at` refers to an earlier Loc) |
-| `FUNC` | Function | name: str |
+| `FUNC` | Function | name, demangled: str (the linkage name, and the readable name for C++/Rust or empty) |
 | `FTGT` | FuncTarget | function, target, ir_first, ir_count, mc_first, mc_count: u32; bytes: Bytes |
 | `IRLN` | IrLine | target, function, kind, state: u32; text: str; loc, group, folded_first, folded_count, info_first, info_count: u32 |
 | `FOLD` | u32 | IR line indices referenced by `folded_first/count` |
@@ -81,7 +81,7 @@ One JSON object per line; `"rec"` is the first field. Records use names and text
 |---|---|
 | `meta` | format (`isadiff-inspect`), version, tool, created, mode |
 | `target` | name, triple, cpu, features, flags, compiler |
-| `function` | name, targets: {target: byte counts} |
+| `function` | name, demangled (if different), targets: {target: byte counts} |
 | `ir` | target, function, kind, text; for instructions also state, group, src, src_text, inlined_at, folded_into, info |
 | `insn` | target, function, kind, addr, size, bytes (hex), asm, class, group and group_kind or reason, ir (IR text), src, src_text, inlined_at, info |
 | `group` | id, kind, confidence, src, src_text, bytes: {target: n}, ir: {target: [text]}, asm: {target: [text]} |

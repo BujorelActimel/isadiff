@@ -104,7 +104,7 @@ std::string validate(const Result &r) {
       c.fail("loc.inlined_at must point to an earlier location");
   }
   for (const Function &f : r.functions)
-    c.str(f.name, "function.name");
+    c.str(f.name, "function.name"), c.str(f.demangled, "function.demangled");
 
   // Each (function, target) owns a contiguous range of lines with that
   // function and target.

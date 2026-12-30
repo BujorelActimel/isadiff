@@ -224,6 +224,8 @@ struct Writer {
     for (u32 f = 0; f < r.functions.size(); ++f) {
       record("function", [&](llvm::json::OStream &j) {
         j.attribute("name", s(r.functions[f].name));
+        if (r.functions[f].demangled.len)
+          j.attribute("demangled", s(r.functions[f].demangled));
         j.attributeObject("targets", [&] {
           for (u32 i : fts[f])
             j.attributeObject(s(r.targets[r.func_targets[i].target].name),
