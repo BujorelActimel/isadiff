@@ -1,0 +1,249 @@
+// Side panels with microui, drawn by raylib: the function picker (#25), the
+// inspector (#27) and the summary (#28).
+package main
+
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+import mu "vendor:microui"
+import rl "vendor:raylib"
+import "format"
+
+mu_text_width :: proc(font: mu.Font, str: string) -> i32 {
+	return i32(measure(strings.clone_to_cstring(str, context.temp_allocator)))
+}
+
+mu_text_height :: proc(font: mu.Font) -> i32 {
+	return i32(LINE_H - 2)
+}
+
+// Draws microui's commands with raylib.
+mu_render :: proc(ctx: ^mu.Context) {
+	clipping := false
+	cmd: ^mu.Command
+	for variant in mu.next_command_iterator(ctx, &cmd) {
+		switch c in variant {
+		case ^mu.Command_Text:
+			draw_text(strings.clone_to_cstring(c.str, context.temp_allocator), {f32(c.pos.x), f32(c.pos.y)}, transmute(rl.Color)c.color)
+		case ^mu.Command_Rect:
+			rl.DrawRectangle(c.rect.x, c.rect.y, c.rect.w, c.rect.h, transmute(rl.Color)c.color)
+		case ^mu.Command_Icon:
+			glyph: cstring = c.id == .CLOSE ? "x" : c.id == .CHECK ? "✓" : c.id == .COLLAPSED ? ">" : c.id == .EXPANDED ? "v" : "?"
+			draw_text(glyph, {f32(c.rect.x + c.rect.w / 2 - 4), f32(c.rect.y + 1)}, transmute(rl.Color)c.color)
+		case ^mu.Command_Clip:
+			if clipping do rl.EndScissorMode()
+			rl.BeginScissorMode(c.rect.x, c.rect.y, c.rect.w, c.rect.h)
+			clipping = true
+		case ^mu.Command_Jump:
+		}
+	}
+	if clipping do rl.EndScissorMode()
+}
+
+// Feeds raylib's input to microui.
+mu_input :: proc(ctx: ^mu.Context) {
+	m := rl.GetMousePosition()
+	mu.input_mouse_move(ctx, i32(m.x), i32(m.y))
+	wheel := rl.GetMouseWheelMove()
+	if wheel != 0 do mu.input_scroll(ctx, 0, i32(-wheel * 30))
+	buttons := [?]struct {r: rl.MouseButton, m: mu.Mouse}{{.LEFT, .LEFT}, {.RIGHT, .RIGHT}}
+	for b in buttons {
+		if rl.IsMouseButtonPressed(b.r) do mu.input_mouse_down(ctx, i32(m.x), i32(m.y), b.m)
+		if rl.IsMouseButtonReleased(b.r) do mu.input_mouse_up(ctx, i32(m.x), i32(m.y), b.m)
+	}
+	keys := [?]struct {r: rl.KeyboardKey, m: mu.Key}{
+		{.LEFT_SHIFT, .SHIFT}, {.RIGHT_SHIFT, .SHIFT}, {.LEFT_CONTROL, .CTRL}, {.BACKSPACE, .BACKSPACE},
+		{.ENTER, .RETURN}, {.LEFT, .LEFT}, {.RIGHT, .RIGHT},
+	}
+	for k in keys {
+		if rl.IsKeyPressed(k.r) || rl.IsKeyPressedRepeat(k.r) do mu.input_key_down(ctx, k.m)
+		if rl.IsKeyReleased(k.r) do mu.input_key_up(ctx, k.m)
+	}
+	buf: [64]u8
+	n := 0
+	for ch := rl.GetCharPressed(); ch != 0 && n < 60; ch = rl.GetCharPressed() {
+		if ch < 128 {buf[n] = u8(ch); n += 1}
+	}
+	if n > 0 do mu.input_text(ctx, string(buf[:n]))
+}
+
+// Bytes of a function on each target (-1: not on that target).
+function_bytes :: proc(r: ^format.Result, f: u32) -> []int {
+	out := make([]int, len(r.targets), context.temp_allocator)
+	for &b in out do b = -1
+	for ft in r.func_targets do if ft.function == f do out[ft.target] = max(out[ft.target], 0) + int(ft.bytes.total)
+	return out
+}
+
+// mu.window ends the window at the end of the scope it is called in, so the
+// contents must be drawn inside that scope (the `if` block).
+picker_window :: proc(st: ^State, rect: mu.Rect) {
+	if mu.window(&st.mu, "Functions (f)", rect, {.NO_CLOSE}) {
+		picker_body(st)
+	}
+}
+
+picker_body :: proc(st: ^State) {
+	ctx := &st.mu
+	mu.layout_row(ctx, {-1}, 0)
+	if .SUBMIT in mu.textbox(ctx, st.search[:], &st.search_len) do mu.set_focus(ctx, ctx.last_id)
+	filter := string(st.search[:st.search_len])
+	r := &st.result
+	header := "function"
+	for t in r.targets do header = fmt.tprintf("%s  %s", header, format.str(r, t.name))
+	mu.label(ctx, header)
+	for f, fi in r.functions {
+		name := format.str(r, f.name)
+		if filter != "" && !strings.contains(name, filter) do continue
+		bytes := function_bytes(r, u32(fi))
+		label := name
+		for b in bytes do label = fmt.tprintf("%s  %s", label, b < 0 ? "-" : fmt.tprintf("%d", b))
+		if len(bytes) > 1 && bytes[0] >= 0 && bytes[1] >= 0 do label = fmt.tprintf("%s  (%+d)", label, bytes[1] - bytes[0])
+		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, u32(fi))
+	}
+}
+
+inspector_window :: proc(st: ^State, rect: mu.Rect) {
+	if mu.window(&st.mu, "Inspector (i)", rect, {.NO_CLOSE}) {
+		inspector_body(st)
+	}
+}
+
+inspector_body :: proc(st: ^State) {
+	ctx := &st.mu
+	mu.layout_row(ctx, {-1}, 0)
+	p := st.selected_pane
+	if p == nil || st.selected_line < 0 {
+		mu.text(ctx, "Click a line to see where it comes from. n / p: next / previous group, u: next code without an IR origin.")
+		return
+	}
+	r := &st.result
+	l := p.lines[st.selected_line]
+	loc_text :: proc(r: ^format.Result, loc: u32) -> string {
+		s := ""
+		for l := loc; l != format.NONE; l = r.locs[l].inlined_at {
+			x := r.locs[l]
+			s = fmt.tprintf("%s%s%s:%d:%d", s, s == "" ? "" : "\n  inlined at ", format.str(r, r.files[x.file].path), x.line, x.col)
+		}
+		return s
+	}
+	switch p.kind {
+	case .Source:
+		mu.text(ctx, fmt.tprintf("source line %s", l.gutter))
+	case .IR:
+		ir := r.ir_lines[l.ref]
+		mu.text(ctx, fmt.tprintf("IR (%s)\n%s\nstate: %v", format.str(r, r.targets[ir.target].name), format.str(r, ir.text), ir.state))
+		if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("source: %s", loc_text(r, ir.loc)))
+		for k in ir.folded_first ..< ir.folded_first + ir.folded_count {
+			into := r.folded[k]
+			if .SUBMIT in mu.button(ctx, fmt.tprintf("folded into: %s", format.str(r, r.ir_lines[into].text)), .NONE, {}) {
+				select_ref(st, .IR, int(ir.target), into)
+			}
+		}
+		for k in ir.info_first ..< ir.info_first + ir.info_count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
+	case .Machine:
+		m := r.mc_lines[l.ref]
+		hex := ""
+		for b in transmute([]u8)format.str(r, m.bytes) do hex = fmt.tprintf("%s%02x", hex, b)
+		mu.text(ctx, fmt.tprintf("%s\naddress 0x%x, %d bytes: %s\nclass: %v", format.str(r, m.text), m.addr, m.size, hex, m.class))
+		if m.ir != format.NONE {
+			ir := r.ir_lines[m.ir]
+			mu.text(ctx, fmt.tprintf("IR: %s", format.str(r, ir.text)))
+			if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("source: %s", loc_text(r, ir.loc)))
+		}
+		if m.group == format.NONE && m.kind == .Code do mu.text(ctx, fmt.tprintf("no IR origin: %v", m.reason))
+		if m.kind == .Data do mu.text(ctx, "data in the function (literal pool or jump table)")
+		for k in m.info_first ..< m.info_first + m.info_count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
+	}
+	if l.group != format.NONE {
+		g := r.groups[l.group]
+		s := fmt.tprintf("group g%d: %v, %v", l.group, g.kind, g.confidence)
+		for t, ti in r.targets do s = fmt.tprintf("%s\n  %s: %d bytes", s, format.str(r, t.name), r.group_bytes[int(l.group) * len(r.targets) + ti])
+		mu.text(ctx, s)
+	}
+}
+
+Summary_Sort :: enum {
+	Delta,
+	Name,
+	Size,
+	Coverage,
+}
+
+summary_window :: proc(st: ^State, rect: mu.Rect) {
+	if mu.window(&st.mu, "Summary (s)", rect) {
+		summary_body(st)
+	} else {
+		st.show_summary = false // closed with its x
+	}
+}
+
+summary_body :: proc(st: ^State) {
+	ctx := &st.mu
+	r := &st.result
+	nt := len(r.targets)
+	// Per target: where the bytes go, as a bar (colours as in the panes).
+	for t in r.targets {
+		mu.layout_row(ctx, {120, -1}, 18)
+		code := t.bytes.total - t.bytes.data
+		mu.label(ctx, fmt.tprintf("%s: %d B", format.str(r, t.name), code))
+		bar := mu.layout_next(ctx)
+		x := bar.x
+		seg :: proc(ctx: ^mu.Context, x: ^i32, bar: mu.Rect, bytes, total: u32, c: rl.Color) {
+			w := i32(f32(bar.w) * f32(bytes) / f32(max(total, 1)))
+			mu.draw_rect(ctx, {x^, bar.y, w, bar.h}, transmute(mu.Color)c)
+			x^ += w
+		}
+		seg(ctx, &x, bar, t.bytes.attributed, t.bytes.total, {90, 160, 90, 255})
+		for reason in format.Reason do if reason != .None {
+			c := REASON_COLOUR[reason]
+			c.a = 255
+			seg(ctx, &x, bar, t.bytes.by_reason[reason], t.bytes.total, c)
+		}
+		seg(ctx, &x, bar, t.bytes.data, t.bytes.total, {60, 60, 60, 255})
+	}
+	mu.layout_row(ctx, {110, 140, 150, -1}, 0)
+	mu.checkbox(ctx, "with a delta", &st.only_delta)
+	mu.checkbox(ctx, "with target-only IR", &st.only_target_only)
+	if .SUBMIT in mu.button(ctx, fmt.tprintf("sort: %v", st.sort)) do st.sort = Summary_Sort((int(st.sort) + 1) % len(Summary_Sort))
+	mu.label(ctx, "click a row to go there")
+
+	rows := make([dynamic]u32, context.temp_allocator)
+	target_only := make([]bool, len(r.functions), context.temp_allocator)
+	for l in r.ir_lines do if l.state == .Target_Only do target_only[l.function] = true
+	for _, f in r.functions {
+		b := function_bytes(r, u32(f))
+		if st.only_delta && (nt < 2 || b[0] == b[nt - 1]) do continue
+		if st.only_target_only && !target_only[f] do continue
+		append(&rows, u32(f))
+	}
+	coverage :: proc(r: ^format.Result, f: u32) -> f32 {
+		a, c: u32
+		for ft in r.func_targets do if ft.function == f {a += ft.bytes.attributed; c += ft.bytes.total - ft.bytes.data}
+		return c > 0 ? 100 * f32(a) / f32(c) : 100
+	}
+	context.user_ptr = st
+	slice.sort_by(rows[:], proc(a, b: u32) -> bool {
+		st := (^State)(context.user_ptr)
+		r := &st.result
+		ba, bb := function_bytes(r, a), function_bytes(r, b)
+		n := len(ba)
+		switch st.sort {
+		case .Name: return format.str(r, r.functions[a].name) < format.str(r, r.functions[b].name)
+		case .Size: return max(ba[0], ba[n - 1]) > max(bb[0], bb[n - 1])
+		case .Coverage: return coverage(r, a) < coverage(r, b)
+		case .Delta: return abs(ba[n - 1] - ba[0]) > abs(bb[n - 1] - bb[0])
+		}
+		return false
+	})
+	mu.layout_row(ctx, {-1}, 0)
+	for f in rows {
+		b := function_bytes(r, f)
+		label := fmt.tprintf("%-28s", format.str(r, r.functions[f].name))
+		for x in b do label = fmt.tprintf("%s %7s", label, x < 0 ? "-" : fmt.tprintf("%d", x))
+		if nt > 1 do label = fmt.tprintf("%s %+6d", label, max(b[nt - 1], 0) - max(b[0], 0))
+		label = fmt.tprintf("%s  %5.1f%%", label, coverage(r, f))
+		if target_only[f] do label = fmt.tprintf("%s  target-only IR", label)
+		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, f)
+	}
+}
