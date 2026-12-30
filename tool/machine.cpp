@@ -24,6 +24,8 @@ std::string reloc_target(const Object &o, const Reloc &r) {
   std::string name = r.symbol < o.symbols.size() ? o.symbols[r.symbol].name : "";
   if (name.empty() && r.symbol < o.symbols.size() && o.symbols[r.symbol].section != NONE)
     name = o.sections[o.symbols[r.symbol].section].name; // section symbols are unnamed
+  while (!name.empty() && name.back() == ' ')                // LLVM names RISC-V labels ".L0 "
+    name.pop_back();
   if (r.addend > 0)
     name += "+" + hex(u64(r.addend));
   else if (r.addend < 0)
@@ -114,6 +116,22 @@ void disassemble_functions(const Object &o, const Disassembler &d, Machine &m) {
         if (!marker(r->type_name)) {
           in.reloc = u32(r - relocs.begin());
           in.target = reloc_target(o, *r);
+          // A branch to a local label of the same section (RISC-V keeps these
+          // as relocations for relaxation; the encoded offset is 0): print
+          // the label's address, which the disassembler cannot know.
+          if (r->symbol < o.symbols.size()) {
+            const Symbol &s = o.symbols[r->symbol];
+            size_t p = in.operands.rfind("0x");
+            if (s.name.rfind(".L", 0) == 0 && s.section == f.section && p != std::string::npos) {
+              in.operands = in.operands.substr(0, p) + hex(u64(int64_t(s.addr) + r->addend));
+              in.target.clear();
+            } else if ((in.cls == CLASS_CALL || in.cls == CLASS_BRANCH) && p != std::string::npos &&
+                       in.operands.find_first_not_of("0123456789abcdefx", p) == std::string::npos) {
+              // A call or jump to another symbol: its name, not the unrelocated address.
+              in.operands = in.operands.substr(0, p) + in.target;
+              in.target.clear();
+            }
+          }
           break;
         }
       off += in.size;
