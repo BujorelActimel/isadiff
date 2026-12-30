@@ -5,9 +5,11 @@
 //   isadiff check --identity <config.json> [--out <dir>]
 //   isadiff check --accounting <config.json> [--out <dir>]
 //   isadiff report <result.isadiff> [--function <name>]
+//   isadiff test <corpus dir> [--out <dir>]
 
 #include "check.h"
 #include "collect.h"
+#include "corpus.h"
 #include "report.h"
 #include "driver.h"
 
@@ -25,7 +27,8 @@ static int usage() {
                   "       isadiff build <config.json> [--out <dir>] [--strict]\n"
                   "       isadiff check --identity <config.json> [--out <dir>]\n"
                   "       isadiff check --accounting <config.json> [--out <dir>]\n"
-                  "       isadiff report <result.isadiff> [--function <name>]\n";
+                  "       isadiff report <result.isadiff> [--function <name>]\n"
+                  "       isadiff test <corpus dir> [--out <dir>]\n";
   return 2;
 }
 
@@ -99,6 +102,25 @@ int main(int argc, char **argv) {
     }
     llvm::outs() << "wrote " << render << " and " << inspect << "\n";
     return 0;
+  }
+  if (args[0] == "test" && args.size() >= 2) {
+    // Known-answer corpus: <dir>/isadiff.json, with <stem>.expect.json per source.
+    std::vector<std::string> rest = {args[1] + "/isadiff.json"};
+    rest.insert(rest.end(), args.begin() + 2, args.end());
+    if (int rc = build(rest, b, opt))
+      return rc;
+    Report acc = check_accounting(b, /*table=*/false);
+    Result r;
+    std::string err = collect(b, r);
+    if (!err.empty()) {
+      print_error("error: " + err);
+      return 1;
+    }
+    Report t = run_corpus(b, r);
+    llvm::outs() << t.text;
+    if (!acc.ok)
+      llvm::errs() << "accounting: " << acc.text;
+    return t.ok && acc.ok ? 0 : 1;
   }
   if (args[0] == "report" && args.size() >= 2) {
     auto buf = llvm::MemoryBuffer::getFile(args[1]);

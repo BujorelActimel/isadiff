@@ -36,7 +36,7 @@ endif()
 
 # Analysis tool, linked against the shared libLLVM. The core is a static
 # library so tests can link it too.
-add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp)
+add_library(isadiff_core STATIC tool/result.cpp tool/render.cpp tool/inspect.cpp tool/driver.cpp tool/object.cpp tool/lines.cpp tool/disasm.cpp tool/machine.cpp tool/sidetable.cpp tool/check.cpp tool/attribute.cpp tool/collect.cpp tool/report.cpp tool/corpus.cpp)
 target_include_directories(isadiff_core PUBLIC tool)
 target_compile_definitions(isadiff_core PUBLIC ISADIFF_VERSION="${PROJECT_VERSION}")
 target_link_libraries(isadiff_core PUBLIC llvm_headers LLVM)
@@ -103,6 +103,9 @@ target_link_libraries(test_accounting PRIVATE isadiff_core)
 add_test(NAME accounting COMMAND bash ${CMAKE_SOURCE_DIR}/tests/accounting/run.sh
   $<TARGET_FILE:isadiff> $<TARGET_FILE:test_accounting> ${CMAKE_BINARY_DIR}/tests/accounting
   "${ISADIFF_EMBENCH_DIR}" "${ISADIFF_EMBENCH_FLAGS}")
+
+add_test(NAME corpus COMMAND bash ${CMAKE_SOURCE_DIR}/tests/corpus/run.sh
+  $<TARGET_FILE:isadiff> ${CMAKE_BINARY_DIR}/tests/corpus)
 
 find_program(ODIN odin)
 add_test(NAME report COMMAND bash ${CMAKE_SOURCE_DIR}/tests/report/run.sh
