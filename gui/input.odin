@@ -96,6 +96,9 @@ key_named :: proc(name: string) -> (rl.KeyboardKey, bool) {
 	case "slash": return .SLASH, true
 	case "[": return .LEFT_BRACKET, true
 	case "]": return .RIGHT_BRACKET, true
+	case "=": return .EQUAL, true
+	case "-": return .MINUS, true
+	case "0": return .ZERO, true
 	}
 	return .KEY_NULL, false
 }

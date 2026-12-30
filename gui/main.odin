@@ -10,6 +10,7 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import vmem "core:mem/virtual"
 import "core:os"
 import "core:slice"
@@ -19,10 +20,10 @@ import mu "vendor:microui"
 import rl "vendor:raylib"
 import "format"
 
-FONT_SIZE :: 14
-LINE_H :: 18
-HEADER_H :: 40
-FOOTER_H :: 24
+font_size: f32 = 14 // zoom (Cmd/Ctrl + = - 0) changes these
+line_h: f32 = 18
+header_h: f32 = 40
+footer_h: f32 = 24
 SIDE_W :: 400
 
 HELP :: "h help   [ ] previous/next function   f functions   s summary   i details   n/p next/previous group   u next code without IR origin   c connectors"
@@ -63,14 +64,15 @@ State :: struct {
 }
 
 font: rl.Font
+font_path: cstring // "" with the default font
 dpi: f32 = 1
 
 draw_text :: proc(s: cstring, pos: rl.Vector2, colour: rl.Color) {
-	rl.DrawTextEx(font, s, pos, FONT_SIZE, 0, colour)
+	rl.DrawTextEx(font, s, pos, font_size, 0, colour)
 }
 
 measure :: proc(s: cstring) -> f32 {
-	return rl.MeasureTextEx(font, s, FONT_SIZE, 0).x
+	return rl.MeasureTextEx(font, s, font_size, 0).x
 }
 
 // Shows a function: rebuilds the panes for it.
@@ -123,7 +125,7 @@ select_line :: proc(st: ^State, p: ^Pane, i: int) {
 }
 
 rows :: proc() -> f32 {
-	return (f32(rl.GetScreenHeight()) - HEADER_H - FOOTER_H) / LINE_H
+	return (f32(rl.GetScreenHeight()) - header_h - footer_h) / line_h
 }
 
 // Moves the selection in the anchor pane to the next line matching `want`.
@@ -186,7 +188,7 @@ CONFIDENCE_TEXT := [format.Confidence]string {
 }
 
 tooltip :: proc(text: cstring, mouse: rl.Vector2, w: f32) {
-	size := rl.MeasureTextEx(font, text, FONT_SIZE, 0)
+	size := rl.MeasureTextEx(font, text, font_size, 0)
 	x := min(mouse.x + 14, w - size.x - 20)
 	rect := rl.Rectangle{x, mouse.y + 16, size.x + 14, size.y + 10}
 	rl.DrawRectangleRec(rect, TIP_BG)
@@ -238,7 +240,8 @@ main :: proc() {
 	fonts := [?]cstring{"/System/Library/Fonts/SFNSMono.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"}
 	font = rl.GetFontDefault()
 	for f in fonts do if os.exists(string(f)) {
-		font = rl.LoadFontEx(f, i32(FONT_SIZE * dpi), nil, 0)
+		font_path = f
+		font = rl.LoadFontEx(f, i32(font_size * dpi), nil, 0)
 		rl.SetTextureFilter(font.texture, .BILINEAR)
 		break
 	}
@@ -305,7 +308,7 @@ main :: proc() {
 				st.fracs[li] = lw / panes_w * sum
 				st.fracs[ri] = (end - left.x - lw) / panes_w * sum
 			} else if inp.pressed {
-				if rl.CheckCollisionPointRec(mouse, overview_rect(p, h - FOOTER_H)) {
+				if rl.CheckCollisionPointRec(mouse, overview_rect(p, h - footer_h)) {
 					st.overview_drag = p
 				} else if rl.CheckCollisionPointRec(mouse, close_rect(p)) {
 					hide_pane(st, p)
@@ -325,7 +328,7 @@ main :: proc() {
 		if inp.released do st.dragging, st.overview_drag = 0, nil
 		if st.overview_drag != nil && inp.down {
 			// Dragging in an overview strip scrolls its pane; the others follow.
-			overview_scroll(st.overview_drag, mouse.y, h - FOOTER_H)
+			overview_scroll(st.overview_drag, mouse.y, h - footer_h)
 			for &q, qi in st.panes do if &q == st.overview_drag do st.anchor = qi
 			sync_scroll(st.panes[:], st.anchor, rows())
 		}
@@ -353,6 +356,9 @@ main :: proc() {
 			if key_pressed(.H) || key_pressed(.F1) do st.show_help = !st.show_help
 			if key_pressed(.C) && !inp.command do st.connectors = !st.connectors
 			if key_pressed(.C) && inp.command do copy_selection(st, scripted)
+			if inp.command && (key_pressed(.EQUAL) || key_pressed(.KP_ADD)) do set_zoom(st, font_size + 2)
+			if inp.command && (key_pressed(.MINUS) || key_pressed(.KP_SUBTRACT)) do set_zoom(st, font_size - 2)
+			if inp.command && key_pressed(.ZERO) do set_zoom(st, 14)
 			if key_pressed(.RIGHT_BRACKET) && int(st.function) + 1 < len(st.result.functions) {go_to_function(st, st.function + 1); st.picker_follow = true}
 			if key_pressed(.LEFT_BRACKET) && st.function > 0 {go_to_function(st, st.function - 1); st.picker_follow = true}
 			if key_pressed(.N) do jump(st, 1, proc(l: Line) -> bool {return l.group != format.NONE})
@@ -381,8 +387,8 @@ main :: proc() {
 		if st.connectors do draw_connectors(st, vis, h)
 
 		// Status bar: what the line under the mouse is, or the keys.
-		rl.DrawRectangleRec({0, h - FOOTER_H, panes_w, FOOTER_H}, PANEL)
-		rl.DrawLineEx({0, h - FOOTER_H + 0.5}, {panes_w, h - FOOTER_H + 0.5}, 1, RULE)
+		rl.DrawRectangleRec({0, h - footer_h, panes_w, footer_h}, PANEL)
+		rl.DrawLineEx({0, h - footer_h + 0.5}, {panes_w, h - footer_h + 0.5}, 1, RULE)
 		status := ""
 		if !over_ui {
 			p := &st.panes[st.anchor]
@@ -400,8 +406,8 @@ main :: proc() {
 			if hot && inp.pressed do show_pane(st, p)
 			chip_x = c.rect.x - 6
 		}
-		rl.BeginScissorMode(0, i32(h - FOOTER_H), i32(chip_x - 10), i32(FOOTER_H))
-		draw_text(fmt.ctprintf("%s", status), {10, h - FOOTER_H + 4}, status == HELP ? DIM : TEXT)
+		rl.BeginScissorMode(0, i32(h - footer_h), i32(chip_x - 10), i32(footer_h))
+		draw_text(fmt.ctprintf("%s", status), {10, h - footer_h + 4}, status == HELP ? DIM : TEXT)
 		rl.EndScissorMode()
 
 		// Hover: an "inlined" tag lists its sites; a cut-off line is shown whole.
@@ -484,6 +490,7 @@ show_pane :: proc(st: ^State, p: ^Pane) {
 dump_state :: proc(st: ^State) {
 	r := &st.result
 	fmt.printf("function: %s\n", function_name(r, st.function))
+	fmt.printf("text size: %.0f\n", font_size)
 	for p in st.panes do fmt.printf("pane: %s [scroll %d]%s\n", p.title, int(p.scroll), p.hidden ? " (closed)" : "")
 	if st.selected_pane != nil && st.selected_line >= 0 {
 		fmt.printf("selected: %s: %s\n", st.selected_pane.title, st.selected_pane.lines[st.selected_line].text)
@@ -521,7 +528,7 @@ chips :: proc(st: ^State, panes_w, h: f32) -> []Chip {
 	x := panes_w - 6
 	for p, i in st.panes do if p.hidden {
 		label := fmt.ctprintf("+ %s", p.title)
-		rect := rl.Rectangle{x - measure(label) - 14, h - FOOTER_H + 3, measure(label) + 12, FOOTER_H - 6}
+		rect := rl.Rectangle{x - measure(label) - 14, h - footer_h + 3, measure(label) + 12, footer_h - 6}
 		x = rect.x - 6
 		append(&out, Chip{rect, label, i})
 	}
@@ -546,7 +553,7 @@ resolve_script_click :: proc(st: ^State, s: ^Script, panes_w, h: f32) {
 		for l, i in pane.lines do if strings.contains(string(l.text), s.aim_text) {
 			pane.scroll = max(0, f32(i) - 3)
 			y := line_y(pane, i)
-			s.mouse = s.aim_tag ? center(tag_rect(pane, l, y)) : {pane.x + pane.gutter_w + 20, y + LINE_H / 2}
+			s.mouse = s.aim_tag ? center(tag_rect(pane, l, y)) : {pane.x + pane.gutter_w + 20, y + line_h / 2}
 			break
 		}
 	}
@@ -584,4 +591,28 @@ copy_selection :: proc(st: ^State, scripted: bool) {
 	st.copied = strings.clone(text)
 	if !scripted do rl.SetClipboardText(fmt.ctprintf("%s", text))
 	st.flash, st.flash_until = fmt.aprintf("copied %d line%s", lines, lines == 1 ? "" : "s"), rl.GetTime() + 2
+}
+
+// Changes the text size (10 to 28 points): sizes scale along, the font is
+// rasterized again, the panes are rebuilt with their scroll and selection.
+set_zoom :: proc(st: ^State, size: f32) {
+	size := clamp(size, 10, 28)
+	if size == font_size do return
+	z := size / 14
+	font_size, line_h, header_h, footer_h = size, math.round(18 * z), math.round(40 * z), math.round(24 * z)
+	if font_path != nil {
+		rl.UnloadFont(font)
+		font = rl.LoadFontEx(font_path, i32(font_size * dpi), nil, 0)
+		rl.SetTextureFilter(font.texture, .BILINEAR)
+	}
+	scroll := make(map[Pane_Key]f32, context.temp_allocator)
+	for p in st.panes do scroll[p.key] = p.scroll
+	sel_pane, sel_line, sel_group := -1, st.selected_line, st.selected_group
+	for &p, i in st.panes do if &p == st.selected_pane do sel_pane = i
+	go_to_function(st, st.function)
+	for &p in st.panes do p.scroll = scroll[p.key] or_else 0
+	if sel_pane >= 0 && sel_pane < len(st.panes) && sel_line < len(st.panes[sel_pane].lines) {
+		st.selected_pane, st.selected_line, st.selected_group = &st.panes[sel_pane], sel_line, sel_group
+	}
+	st.flash, st.flash_until = fmt.aprintf("text size %.0f", font_size), rl.GetTime() + 1.5
 }

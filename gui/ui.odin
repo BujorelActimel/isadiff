@@ -15,7 +15,7 @@ mu_text_width :: proc(font: mu.Font, str: string) -> i32 {
 }
 
 mu_text_height :: proc(font: mu.Font) -> i32 {
-	return i32(LINE_H - 2)
+	return i32(line_h - 2)
 }
 
 // Draws microui's commands with raylib.
@@ -407,6 +407,7 @@ help_body :: proc(st: ^State) {
 		{"arrows, page up/down, wheel", "scroll (the other panes follow)"},
 		{"Escape", "clear the selection"},
 		{"Cmd+C / Ctrl+C", "copy the selected piece (or line) as text"},
+		{"Cmd/Ctrl + = - 0", "bigger / smaller / default text"},
 		{"h, F1", "this help"},
 		{"x in a pane header", "close the pane; its chip in the status bar brings it back"},
 		{"drag a pane border", "resize"},

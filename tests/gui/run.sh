@@ -79,5 +79,11 @@ expect copy "^copied: .*srli a1, a1, 0x3"
 expect copy "^copied: .*xor a0, a0, a1"
 reject copy "^windows:.*connectors"
 
+# Zoom: Cmd/Ctrl + = twice, then 0; the selection stays (#58).
+run zoom shift_fold "wait 3" "line rv32 machine code | srli" "key cmd+=" "wait 1" "key cmd+=" "wait 1" "dump" "key cmd+0" "wait 1" "dump" "quit" > /dev/null
+expect zoom "^text size: 18$"
+[ "$(grep -c '^selected: rv32 machine code.*srli' "$work/zoom.out")" = 2 ] || { echo "FAIL: zoom: the selection did not survive"; fail=1; }
+[ "$(tail -n +2 "$work/zoom.out" | grep -c '^text size: 14$')" -ge 1 ] || { echo "FAIL: zoom: Cmd+0 did not reset"; fail=1; }
+
 [ $fail -eq 0 ] && echo ok
 exit $fail

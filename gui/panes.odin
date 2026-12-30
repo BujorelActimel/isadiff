@@ -330,13 +330,13 @@ sync_scroll :: proc(panes: []Pane, anchor: int, rows_visible: f32) {
 
 // The line index under a point in a pane, or -1.
 line_at :: proc(p: ^Pane, y: f32) -> int {
-	if y < HEADER_H || y >= f32(rl.GetScreenHeight()) - FOOTER_H do return -1
-	i := int(p.scroll) + int((y - HEADER_H) / LINE_H)
+	if y < header_h || y >= f32(rl.GetScreenHeight()) - footer_h do return -1
+	i := int(p.scroll) + int((y - header_h) / line_h)
 	return i < len(p.lines) ? i : -1
 }
 
 line_y :: proc(p: ^Pane, i: int) -> f32 {
-	return HEADER_H + f32(i - int(p.scroll)) * LINE_H
+	return header_h + f32(i - int(p.scroll)) * line_h
 }
 
 // The rectangle of a line's tag (right-aligned).
@@ -348,9 +348,9 @@ tag_compact :: proc(p: ^Pane, l: Line) -> bool {
 }
 
 tag_rect :: proc(p: ^Pane, l: Line, y: f32) -> rl.Rectangle {
-	if tag_compact(p, l) do return {p.x + p.w - OVERVIEW_W - 10, y + 3, 6, LINE_H - 6}
+	if tag_compact(p, l) do return {p.x + p.w - OVERVIEW_W - 10, y + 3, 6, line_h - 6}
 	w := l.tag_w + 10
-	return {p.x + p.w - OVERVIEW_W - w - 6, y + 1, w, LINE_H - 2}
+	return {p.x + p.w - OVERVIEW_W - w - 6, y + 1, w, line_h - 2}
 }
 
 // The width left for a line's text, so that it never runs under its tag.
@@ -362,40 +362,40 @@ text_room :: proc(p: ^Pane, l: Line) -> f32 {
 
 draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 	r := &st.result
-	bottom := h - FOOTER_H
+	bottom := h - footer_h
 	rl.BeginScissorMode(i32(p.x), 0, i32(p.w), i32(h))
 	defer rl.EndScissorMode()
 	rl.DrawRectangleRec({p.x, 0, p.w, bottom}, BG)
 
 	// Header: title, then the column names.
-	rl.DrawRectangleRec({p.x, 0, p.w, HEADER_H}, PANEL)
-	draw_text(p.title, {p.x + 8, 4}, TEXT)
+	rl.DrawRectangleRec({p.x, 0, p.w, header_h}, PANEL)
+	draw_text(p.title, {p.x + 8, header_h * 0.1}, TEXT)
 	// Close button.
 	cr := close_rect(p)
 	hot := rl.CheckCollisionPointRec(inp.mouse, cr)
 	if hot do rl.DrawRectangleRounded(cr, 0.3, 4, {80, 60, 66, 255})
 	draw_text("x", {cr.x + 5, cr.y + 1}, hot ? TEXT : DIM)
-	draw_text(p.columns[0], {p.x + 6 + p.gutter_w - 8 - measure(p.columns[0]), 22}, DIM)
+	draw_text(p.columns[0], {p.x + 6 + p.gutter_w - 8 - measure(p.columns[0]), header_h * 0.55}, DIM)
 	// The text column's name, then the tag column's if there is room for both.
 	tag_x := p.x + p.w - measure(p.columns[2]) - 10
 	text_x := p.x + 6 + p.gutter_w
-	if p.tag_w > 0 && tag_x > text_x + measure(p.columns[1]) + 12 do draw_text(p.columns[2], {tag_x, 22}, DIM)
-	draw_text(p.columns[1], {text_x, 22}, DIM)
-	rl.DrawLineEx({p.x, HEADER_H - 0.5}, {p.x + p.w, HEADER_H - 0.5}, 1, RULE)
+	if p.tag_w > 0 && tag_x > text_x + measure(p.columns[1]) + 12 do draw_text(p.columns[2], {tag_x, header_h * 0.55}, DIM)
+	draw_text(p.columns[1], {text_x, header_h * 0.55}, DIM)
+	rl.DrawLineEx({p.x, header_h - 0.5}, {p.x + p.w, header_h - 0.5}, 1, RULE)
 
 	first := int(p.scroll)
 	for row := 0; ; row += 1 {
 		i := first + row
-		y := HEADER_H + f32(row) * LINE_H
-		if i >= len(p.lines) || y + LINE_H > bottom do break
+		y := header_h + f32(row) * line_h
+		if i >= len(p.lines) || y + line_h > bottom do break
 		l := p.lines[i]
-		band := rl.Rectangle{p.x, y, p.w, LINE_H}
+		band := rl.Rectangle{p.x, y, p.w, line_h}
 		if l.group != format.NONE {
 			alpha: u8 = 34
 			if l.group == st.hover_group do alpha = 80
 			if l.group == st.selected_group do alpha = 120
 			rl.DrawRectangleRec(band, group_colour(r, l.group, alpha))
-			rl.DrawRectangleRec({p.x, y, 4, LINE_H}, group_colour(r, l.group, 255))
+			rl.DrawRectangleRec({p.x, y, 4, line_h}, group_colour(r, l.group, 255))
 		}
 		if st.selected_pane == p && st.selected_line == i do rl.DrawRectangleLinesEx(band, 1, {235, 235, 240, 220})
 		if l.target do rl.DrawLineEx({p.x + 6 + JUMP_LANE * f32(p.lanes), y + 0.5}, {p.x + p.w, y + 0.5}, 1, {90, 95, 108, 255}) // a branch target starts here
@@ -437,11 +437,11 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 draw_connectors :: proc(st: ^State, vis: []int, h: f32) {
 	r := &st.result
 	panes := st.panes[:]
-	bottom := h - FOOTER_H
+	bottom := h - footer_h
 	for k in 0 ..< len(vis) - 1 {
 		a, b := &panes[vis[k]], &panes[vis[k + 1]]
 		x0, x1 := a.x + a.w - 14, b.x + 2
-		for row := 0; HEADER_H + f32(row) * LINE_H < bottom; row += 1 {
+		for row := 0; header_h + f32(row) * line_h < bottom; row += 1 {
 			i := int(a.scroll) + row
 			if i >= len(a.lines) do break
 			g := a.lines[i].group
@@ -449,9 +449,9 @@ draw_connectors :: proc(st: ^State, vis: []int, h: f32) {
 			if i > 0 && a.lines[i - 1].group == g && row > 0 do continue // once per run
 			j, ok := b.first_of[g]
 			if !ok do continue
-			ya := HEADER_H + (f32(i) - a.scroll + 0.5) * LINE_H
-			yb := HEADER_H + (f32(j) - b.scroll + 0.5) * LINE_H
-			if yb < HEADER_H || yb > bottom do continue
+			ya := header_h + (f32(i) - a.scroll + 0.5) * line_h
+			yb := header_h + (f32(j) - b.scroll + 0.5) * line_h
+			if yb < header_h || yb > bottom do continue
 			rl.DrawLineBezier({x0, ya}, {x1, yb}, 2, group_colour(r, g, 170))
 		}
 	}
@@ -608,7 +608,7 @@ find_jumps :: proc(r: ^format.Result, p: ^Pane) {
 draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
 	if p.lanes == 0 do return
 	first := int(p.scroll)
-	last := first + int((bottom - HEADER_H) / LINE_H)
+	last := first + int((bottom - header_h) / line_h)
 	right := p.x + 6 + JUMP_LANE * f32(p.lanes)
 	for l, i in p.lines {
 		if l.jump == 0 do continue
@@ -617,19 +617,19 @@ draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
 		hot := (st.hover_pane == p && st.hover_line == i) || (st.selected_pane == p && st.selected_line == i)
 		c := hot ? rl.Color{235, 235, 240, 255} : rl.Color{130, 136, 150, 150}
 		x := right - JUMP_LANE * f32(l.lane + 1)
-		y1 := clamp(line_y(p, i) + LINE_H / 2, HEADER_H, bottom)
-		y2 := clamp(line_y(p, j) + LINE_H / 2, HEADER_H, bottom)
+		y1 := clamp(line_y(p, i) + line_h / 2, header_h, bottom)
+		y2 := clamp(line_y(p, j) + line_h / 2, header_h, bottom)
 		w: f32 = hot ? 2 : 1
-		if line_y(p, i) >= HEADER_H && line_y(p, i) < bottom do rl.DrawLineEx({x, y1}, {right, y1}, w, c)
+		if line_y(p, i) >= header_h && line_y(p, i) < bottom do rl.DrawLineEx({x, y1}, {right, y1}, w, c)
 		rl.DrawLineEx({x, y1}, {x, y2}, w, c)
-		if line_y(p, j) >= HEADER_H && line_y(p, j) < bottom {
+		if line_y(p, j) >= header_h && line_y(p, j) < bottom {
 			rl.DrawLineEx({x, y2}, {right, y2}, w, c)
 			rl.DrawTriangle({right + 4, y2}, {right - 1, y2 - 4}, {right - 1, y2 + 4}, c) // counter-clockwise
 		}
 		if hot {
 			// Its target line, outlined.
 			ty := line_y(p, j)
-			if ty >= HEADER_H && ty < bottom do rl.DrawRectangleLinesEx({p.x + 1, ty, p.w - 2, LINE_H}, 1, c)
+			if ty >= header_h && ty < bottom do rl.DrawRectangleLinesEx({p.x + 1, ty, p.w - 2, line_h}, 1, c)
 		}
 	}
 }
@@ -637,7 +637,7 @@ draw_jumps :: proc(st: ^State, p: ^Pane, bottom: f32) {
 OVERVIEW_W :: 10 // the overview strip at the right edge of each pane
 
 overview_rect :: proc(p: ^Pane, bottom: f32) -> rl.Rectangle {
-	return {p.x + p.w - OVERVIEW_W - 1, HEADER_H, OVERVIEW_W, bottom - HEADER_H}
+	return {p.x + p.w - OVERVIEW_W - 1, header_h, OVERVIEW_W, bottom - header_h}
 }
 
 // The whole pane in miniature: one row of pixels per slice of lines, in the
@@ -668,7 +668,7 @@ draw_overview :: proc(st: ^State, p: ^Pane, bottom: f32) {
 	if st.selected_group != format.NONE {
 		if i, ok := p.first_of[st.selected_group]; ok do rl.DrawRectangleRec({o.x, o.y + f32(i) * scale - 1, o.width, 3}, {240, 240, 245, 255})
 	}
-	visible := (bottom - HEADER_H) / LINE_H
+	visible := (bottom - header_h) / line_h
 	rl.DrawRectangleLinesEx({o.x, o.y + p.scroll * scale, o.width, max(4, visible * scale)}, 1, {220, 222, 230, 200})
 }
 
@@ -679,6 +679,6 @@ overview_scroll :: proc(p: ^Pane, y, bottom: f32) {
 	n := len(p.lines)
 	if n == 0 do return
 	scale := min(o.height / f32(n), 4)
-	visible := (bottom - HEADER_H) / LINE_H
+	visible := (bottom - header_h) / line_h
 	p.scroll = clamp((y - o.y) / scale - visible / 2, 0, f32(max(0, n - 1)))
 }
