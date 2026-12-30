@@ -1,7 +1,9 @@
 package format
 
 import "core:encoding/endian"
+import "core:log"
 import "core:os"
+import "core:time"
 import vmem "core:mem/virtual"
 import "core:testing"
 
@@ -32,6 +34,24 @@ loads_golden :: proc(t: ^testing.T) {
 	testing.expect_value(t, eor.size, 4)
 	testing.expect_value(t, r.groups[eor.group].kind, Group_Kind.One_N)
 	testing.expect_value(t, r.group_bytes[eor.group * 2 + 1], 4) // rv32: c.srli + c.xor
+}
+
+// A real result written by `isadiff build`, if $ISADIFF_RESULT names one:
+// it loads and validates, and the load time is logged.
+@(test)
+loads_result :: proc(t: ^testing.T) {
+	path := os.get_env("ISADIFF_RESULT", context.temp_allocator)
+	if path == "" {
+		return
+	}
+	start := time.tick_now()
+	r, err := load(path)
+	elapsed := time.tick_since(start)
+	defer destroy(&r)
+	testing.expect_value(t, err, "")
+	testing.expect(t, len(r.mc_lines) > 0, "no machine lines")
+	log.infof("%s: %d targets, %d functions, %d IR lines, %d machine lines, %d groups, loaded in %v",
+		path, len(r.targets), len(r.functions), len(r.ir_lines), len(r.mc_lines), len(r.groups), elapsed)
 }
 
 // Loads the golden file into memory, lets `corrupt` damage it, and expects an error.
