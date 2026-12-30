@@ -564,6 +564,11 @@ resolve_script_click :: proc(st: ^State, s: ^Script, panes_w, h: f32) {
 		s.mouse = center(close_rect(pane))
 	case "chip":
 		for c in chips(st, panes_w, h) do if &st.panes[c.pane] == pane do s.mouse = center(c.rect)
+	case "hover":
+		if st.selected_pane != nil && st.selected_line >= 0 {
+			p := st.selected_pane
+			s.mouse = {p.x + p.gutter_w + 20, line_y(p, st.selected_line) + line_h / 2}
+		}
 	case "line":
 		for l, i in pane.lines do if strings.contains(string(l.text), s.aim_text) {
 			pane.scroll = max(0, f32(i) - 3)

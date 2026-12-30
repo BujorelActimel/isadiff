@@ -4,6 +4,7 @@
 // Script commands, one per frame: move x y | click x y | down x y | up x y |
 // wheel d | key <name> | type <text> | wait <frames> | shot <file.png> | dump | quit
 // Clicks on named targets: close <pane> | chip <pane> | line <pane> | <text> [| tag]
+// hover: the mouse onto the selected line (without a click)
 package main
 
 import "core:fmt"
@@ -141,6 +142,9 @@ script_input :: proc(s: ^Script) {
 		case "shot": s.screenshot = len(f) > 1 ? f[1] : "shot.png"
 		case "quit": s.quit = true
 		case "dump": s.dump = true
+		case "hover":
+			// The mouse onto the selected line (no click), for screenshots.
+			s.aim, s.aim_pane = "hover", ""
 		case "close", "chip", "line":
 			// close <pane> | chip <pane> | line <pane> | <text> [| tag]
 			parts := strings.split(strings.trim_space(s.lines[s.at - 1][len(f[0]):]), "|", context.temp_allocator)
