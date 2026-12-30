@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-latest # arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM 23, CMake, Ninja
+        run: |
+          brew install llvm@23 lld cmake ninja jq
+          echo "LLVM_PREFIX=$(brew --prefix llvm@23)" >> "$GITHUB_ENV"
+
+      - name: Cache Odin
+        id: odin-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/odin
+          key: odin-dev-2026-10-macos-arm64
+
+      - name: Install Odin dev-2026-10 (pinned, checksum verified)
+        if: steps.odin-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o odin.tar.gz \
+            https://github.com/odin-lang/Odin/releases/download/dev-2026-10/odin-macos-arm64-dev-2026-10.tar.gz
+          echo "b276c6ac87c3eea17446a6ca9080089b6e9f492057fb773591775ee49d92a1cf  odin.tar.gz" | shasum -a 256 -c -
+          mkdir -p ~/odin && tar -xzf odin.tar.gz -C ~/odin --strip-components=1
+
+      - name: Add Odin to PATH
+        run: echo "$HOME/odin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_PREFIX/lib/cmake/llvm"
+
+      - name: Build
+        run: cmake --build build && cmake --build build --target gui
+
+      - name: Test (corpus, identity and accounting checks, formats, Odin reader)
+        run: ctest --test-dir build --output-on-failure
