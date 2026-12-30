@@ -150,7 +150,9 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 		name := format.str(r, t.name)
 		if !shared_ir || ti == 0 {
 			ir := Pane{kind = .IR, target = ti, key = {.IR, ti}, shared = shared_ir, columns = {"id", "LLVM IR", "without code"}}
-			ir.title = cstr(r.meta.mode == .Same_IR ? "IR (one IR for every target)" : shared_ir ? "IR (the same on every target)" : fmt.tprintf("%s IR", name))
+			only := 0
+			for i in per_target[ti] do if r.ir_lines[i].state == .Target_Only do only += 1
+			ir.title = cstr(r.meta.mode == .Same_IR ? "IR (one IR for every target)" : shared_ir ? "IR (the same on every target)" : only > 0 ? fmt.tprintf("%s IR   %d only here", name, only) : fmt.tprintf("%s IR", name))
 			for i, k in per_target[ti] {
 				l := r.ir_lines[i]
 				id := ""
@@ -178,10 +180,14 @@ build_panes :: proc(r: ^format.Result, f: u32, sites: ^map[u32][dynamic]Site) ->
 			if len(ir.lines) == 0 do append(&ir.lines, placeholder(fmt.tprintf("(no IR for this function on %s)", name)))
 			append(&panes, ir)
 		}
-		bytes := 0
-		for ft in r.func_targets do if ft.function == f && int(ft.target) == ti do bytes += int(ft.bytes.total)
+		bytes, code, origin := 0, 0, 0
+		for ft in r.func_targets do if ft.function == f && int(ft.target) == ti {
+			bytes += int(ft.bytes.total)
+			code += int(ft.bytes.total - ft.bytes.data)
+			origin += int(ft.bytes.attributed)
+		}
 		mc := Pane{kind = .Machine, target = ti, key = {.Machine, ti}, columns = {cstr(fmt.tprintf("%6s %2s", "addr", "B")), "instruction", "no IR origin"}}
-		mc.title = cstr(fmt.tprintf("%s machine code   %d B", name, bytes))
+		mc.title = cstr(code > 0 ? fmt.tprintf("%s machine code   %d B, %d%% from IR", name, bytes, origin * 100 / code) : fmt.tprintf("%s machine code   %d B", name, bytes))
 		for m, i in r.mc_lines {
 			if int(m.target) != ti || m.function != f || m.kind == .Function do continue
 			// Pad as strings: Odin zero-pads numbers given a width.
