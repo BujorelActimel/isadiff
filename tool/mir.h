@@ -30,6 +30,7 @@ struct MirInst {
   bool emits = true;   // false for CFI_INSTRUCTION, DBG_*, KILL, BUNDLE headers, ...
   bool in_bundle = false;
   int const_index = -1; // constant-pool entry it uses (%const.N) or is (CONSTPOOL_ENTRY)
+  int jump_table = -1;  // jump table it uses or is (%jump-table.N)
   std::vector<MirMem> mem;
   std::string text;    // the instruction as written, without memory operands
 };

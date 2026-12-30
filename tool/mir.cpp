@@ -146,6 +146,8 @@ void parse_body_line(StringRef line, MirFunction &f, const std::unordered_map<u3
       if (auto it = lines.find(n); it != lines.end())
         in.id = it->second;
   }
+  if (size_t p = code.find("%jump-table."); p != StringRef::npos)
+    (void)code.substr(p + 12).take_while([](char c) { return c >= '0' && c <= '9'; }).getAsInteger(10, in.jump_table);
   if (size_t p = code.find("%const."); p != StringRef::npos)
     (void)code.substr(p + 7).take_while([](char c) { return c >= '0' && c <= '9'; }).getAsInteger(10, in.const_index);
   f.insts.push_back(std::move(in));
