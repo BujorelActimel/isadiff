@@ -1,0 +1,54 @@
+#!/bin/bash
+# GUI interactions (#41), driven by --script and checked through the state
+# the script dumps. The window is 1600x1000 (points); coordinates below are
+# for that size with the default pane widths.
+#
+#   run.sh <isadiff> <odin> <work dir>
+set -u -o pipefail
+isadiff=$1 odin=$2 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "no display"; exit 77; fi
+rm -rf "$work" && mkdir -p "$work" && work=$(cd "$work" && pwd)
+gui=$work/isadiff-gui
+"$odin" build "$here/../../gui" -out:"$gui" > "$work/odin.log" 2>&1 || { echo "FAIL: odin build"; cat "$work/odin.log"; exit 1; }
+jq '.sources |= map("'"$here"'/../corpus/" + .)' "$here/../corpus/isadiff.json" > "$work/isadiff.json"
+"$isadiff" build "$work/isadiff.json" --out "$work/out" > /dev/null 2>&1 || { echo "FAIL: build"; exit 1; }
+fail=0
+
+run() { # run <name> <function> <script lines...>
+  name=$1 fn=$2; shift 2
+  printf '%s\n' "$@" > "$work/$name.txt"
+  "$gui" "$work/out/result.isadiff" --function "$fn" --script "$work/$name.txt" 2> "$work/$name.log" | tee "$work/$name.out"
+}
+expect() { # expect <name> <grep pattern>: the dump must contain it
+  grep -qE -- "$2" "$work/$1.out" || { echo "FAIL: $1: no '$2' in:"; sed 's/^/    /' "$work/$1.out"; fail=1; }
+}
+reject() {
+  ! grep -qE -- "$2" "$work/$1.out" || { echo "FAIL: $1: unexpected '$2'"; fail=1; }
+}
+
+# Close the m33 machine code pane with its x, then reopen it from its chip.
+run close shift_fold "wait 3" "click 925 11" "wait 2" "dump" "click 1150 988" "wait 2" "dump" "quit" > /dev/null
+expect close "pane: m33 machine code .* \(closed\)"
+[ "$(grep -c '(closed)' "$work/close.out")" = 1 ] || { echo "FAIL: close: closed once, then reopened"; fail=1; }
+
+# Pick a function in the function list.
+run picker add "wait 3" "move 1260 186" "wait 1" "click 1260 186" "wait 2" "dump" "quit" > /dev/null
+expect picker "^function: spill$"
+
+# n selects the next group; Escape clears the selection.
+run keys spill "wait 3" "key esc" "key n" "wait 1" "dump" "key esc" "wait 1" "dump" "quit" > /dev/null
+expect keys "^selected group: "
+[ "$(grep -c '^selected group' "$work/keys.out")" = 1 ] || { echo "FAIL: keys: Escape did not clear the selection"; fail=1; }
+
+# The "inlined x2" tag of square's body cycles through its two inline sites.
+run inline inline_call "wait 3" "click 285 85" "wait 1" "dump" "click 285 85" "wait 1" "dump" "quit" > /dev/null
+expect inline "selected: .*IR.*%mul\.i = "
+expect inline "selected: .*IR.*%mul\.i2 = "
+
+# Function list search: typing narrows the list (Enter keeps focus).
+run search add "wait 3" "move 1300 38" "wait 1" "click 1300 38" "type outline_b" "wait 2" "move 1260 87" "wait 1" "click 1260 87" "wait 2" "dump" "quit" > /dev/null
+expect search "^function: outline_b$"
+
+[ $fail -eq 0 ] && echo ok
+exit $fail

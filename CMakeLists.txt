@@ -147,6 +147,9 @@ if(ODIN)
   # The Odin reader must load what the C++ writer produces (golden file).
   add_test(NAME gui-format COMMAND ${ODIN} test gui/format -out:${CMAKE_BINARY_DIR}/bin/test-gui-format
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  # Interactions, driven by --script (needs a display).
+  add_test(NAME gui-script COMMAND bash ${CMAKE_SOURCE_DIR}/tests/gui/run.sh $<TARGET_FILE:isadiff> ${ODIN} ${CMAKE_BINARY_DIR}/tests/gui)
+  set_tests_properties(gui-script PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # The evaluation table: docs/evaluation.md and .csv (needs Embench).
