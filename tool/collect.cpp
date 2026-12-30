@@ -222,6 +222,27 @@ struct Collector {
           m.info_count = u32(r.infos.size()) - m.info_first;
           r.mc_lines.push_back(m);
         }
+        // Its jump tables in .rodata.<function> (RISC-V): data, like Thumb's inline ones (#72).
+        if (auto ro = u.rodata.find(name); ro != u.rodata.end()) {
+          const std::string &d = ro->second;
+          u64 end = mf.count ? u.machine.insns[mf.first + mf.count - 1].offset + u.machine.insns[mf.first + mf.count - 1].size : 0;
+          for (size_t off = 0; off < d.size(); off += 4) {
+            u32 n = u32(std::min<size_t>(4, d.size() - off)), v = 0;
+            for (u32 k = 0; k < n; ++k)
+              v |= u32(u8(d[off + k])) << (8 * k);
+            char word[32];
+            std::snprintf(word, sizeof word, n == 4 ? ".word 0x%08x" : ".byte 0x%x", v);
+            McLine m;
+            m.addr = end + off; // shown after the code; really in .rodata.<function>
+            m.target = target, m.function = ft.function, m.kind = MC_DATA, m.size = n;
+            m.bytes = r.str(d.substr(off, n));
+            m.text = r.str(word);
+            m.info_first = u32(r.infos.size());
+            info("data", "jump table in .rodata." + name + " (RISC-V keeps them out of the code)");
+            m.info_count = 1;
+            r.mc_lines.push_back(m);
+          }
+        }
       }
       ft.mc_count = u32(r.mc_lines.size()) - ft.mc_first;
       r.func_targets.push_back(ft);

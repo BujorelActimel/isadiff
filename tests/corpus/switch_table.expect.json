@@ -2,7 +2,7 @@
   {"src_line": 2, "ir_opcode": "switch", "target": "m33", "expect_mnemonics": ["cmp", "tbb"]},
   {"data_bytes": 8, "target": "m33"},
   {"src_line": 2, "ir_opcode": "switch", "target": "rv32", "expect_mnemonics_include": ["jr", "lw"]},
-  {"data_bytes": 0, "target": "rv32"},
+  {"data_bytes": 32, "target": "rv32"},
   {"src_line": 4, "ir_opcode": "mul", "target": "m33", "expect_mnemonics": ["movs", "muls"]},
   {"src_line": 4, "ir_opcode": "mul", "target": "rv32", "expect_mnemonics": ["li", "mul"]},
   {"target": "rv32", "no_origin_reasons_subset": ["jump-table", "constant"]},

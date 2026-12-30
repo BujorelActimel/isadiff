@@ -213,8 +213,19 @@ std::vector<Origin> classify_origins(const UnitData &u) {
   return out;
 }
 
+// .rodata.<function> sections of an object: its functions' jump tables.
+static void function_rodata(const Object &o, UnitData &u) {
+  for (const Symbol &s : o.symbols)
+    if (s.type == SYM_FUNC)
+      for (const Section &sec : o.sections)
+        if (sec.name == ".rodata." + s.name)
+          u.rodata[s.name] = sec.data.str();
+}
+
 std::string load_unit(const std::string &object, const std::string &sidetable, UnitData &u, const std::string &mir) {
   std::string err = load_object(object, u.obj);
+  if (err.empty())
+    function_rodata(u.obj, u);
   if (err.empty())
     err = load_sidetable(sidetable, u.st);
   if (err.empty())
@@ -247,6 +258,8 @@ std::string load_unit_linked(const std::string &image, const std::string &object
   u.linked = true;
   Object own; // the unit's object: which functions are its, and their sizes before linking
   std::string err = load_object(object, own);
+  if (err.empty())
+    function_rodata(own, u);
   if (err.empty())
     err = load_object(image, u.obj);
   if (err.empty())

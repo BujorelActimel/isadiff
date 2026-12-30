@@ -8,6 +8,7 @@
 #include "sidetable.h"
 
 #include <string>
+#include <map>
 #include <vector>
 
 namespace isadiff {
@@ -52,6 +53,9 @@ struct UnitData {
   bool linked = false;
   std::vector<int> relaxed;          // per machine function: bytes the linker saved (object size - image size)
   std::vector<std::string> removed;  // functions of the object the linker dropped
+  // Per function: the bytes of its .rodata.<function> section in the object
+  // (RISC-V jump tables; Thumb's are inline in the code) (#72).
+  std::map<std::string, std::string> rodata;
 };
 
 // Why a machine instruction has no IR origin, from the MIR it came from
