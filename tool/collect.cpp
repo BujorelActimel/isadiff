@@ -21,6 +21,8 @@ struct Collector {
   std::map<std::string, u32> files;       // path -> index
   std::map<std::string, u32> locs;        // "file:line:col:inlined_at" -> index
   std::map<std::string, u32> functions;   // name -> index
+  bool same_ir = false;                   // one group per (source, IR ID) across targets
+  std::map<std::pair<u32, u32>, u32> shared; // (source, ID) -> group, in same-IR mode
 
   u32 file(const std::string &path) {
     auto [it, added] = files.try_emplace(path, u32(r.files.size()));
@@ -72,7 +74,7 @@ struct Collector {
   }
 
   // Adds one unit's functions: IR lines and machine lines per function.
-  void unit(u32 target, const UnitData &u) {
+  void unit(u32 target, u32 source, const UnitData &u) {
     // Functions of this unit by name: IR (side table) and machine (symbols).
     std::map<std::string, u32> ir_fn, mc_fn;
     for (u32 f = 0; f < u.st.functions.size(); ++f)
@@ -106,10 +108,18 @@ struct Collector {
     std::vector<u32> id_line(u.st.insts.size() + 1, NONE), id_group(u.st.insts.size() + 1, NONE);
     for (u32 id = 1; id <= u.st.insts.size(); ++id)
       if (u.attr.id_bytes[id]) {
-        id_group[id] = u32(r.groups.size());
-        GroupKind kind = u.attr.id_insns[id] == 1 ? GROUP_1_1 : GROUP_1_N;
-        // A stable colour key: target and ID (until cross-target matching).
-        r.groups.push_back({kind, CONF_EXACT, (target << 24) ^ id, NONE});
+        // Same IR: one group per IR instruction, shared by all targets.
+        // Otherwise one per target until cross-target matching (#22/#23).
+        if (same_ir) {
+          auto [it, added] = shared.try_emplace({source, id}, u32(r.groups.size()));
+          id_group[id] = it->second;
+          if (!added)
+            continue;
+        } else {
+          id_group[id] = u32(r.groups.size());
+        }
+        u32 key = same_ir ? (source << 20) ^ id : (target << 24) ^ id; // stable between runs
+        r.groups.push_back({GROUP_1_1, CONF_EXACT, key, NONE}); // kind: see set_kinds
       }
 
     for (const std::string &name : names) {
@@ -206,6 +216,33 @@ struct Collector {
   }
 };
 
+// A group's kind from its machine instructions per target: 1:1, 1:n (one
+// on the first target that has code, several on another), n:1, n:m.
+void set_kinds(Result &r) {
+  size_t nt = r.targets.size();
+  std::vector<u32> count(r.groups.size() * nt);
+  for (const McLine &m : r.mc_lines)
+    if (m.kind == MC_CODE && m.group != NONE)
+      ++count[m.group * nt + m.target];
+  for (u32 g = 0; g < r.groups.size(); ++g) {
+    u32 first = 0, rest = 0;
+    bool seen = false;
+    for (size_t t = 0; t < nt; ++t) {
+      u32 c = count[g * nt + t];
+      if (!c)
+        continue;
+      if (!seen)
+        first = c, seen = true;
+      else
+        rest = std::max(rest, c);
+    }
+    if (!rest) // code on one target only: one IR instruction, first machine instructions
+      r.groups[g].kind = first > 1 ? GROUP_1_N : GROUP_1_1;
+    else
+      r.groups[g].kind = first == 1 ? (rest == 1 ? GROUP_1_1 : GROUP_1_N) : (rest == 1 ? GROUP_N_1 : GROUP_N_M);
+  }
+}
+
 } // namespace
 
 std::string collect(const Build &b, Result &r) {
@@ -215,7 +252,9 @@ std::string collect(const Build &b, Result &r) {
   std::strftime(created, sizeof created, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
   r.meta = {r.str("isadiff " ISADIFF_VERSION), r.str(created), MODE_PER_TARGET_IR};
 
-  Collector c{b, r, {}, {}, {}};
+  Collector c{b, r, {}, {}, {}, b.config.mode == "same-ir", {}};
+  if (c.same_ir)
+    r.meta.mode = MODE_SAME_IR;
   for (u32 t = 0; t < b.config.targets.size(); ++t) {
     const TargetConfig &tc = b.config.targets[t];
     std::string flags;
@@ -238,8 +277,9 @@ std::string collect(const Build &b, Result &r) {
       t.cpu = r.str(d->st.functions.empty() ? "" : d->st.functions[0].cpu);
       t.features = r.str(d->st.functions.empty() ? "" : d->st.functions[0].features);
     }
-    c.unit(u.target, *d);
+    c.unit(u.target, u.source, *d);
   }
+  set_kinds(r);
   compute_bytes(r);
   return validate(r);
 }

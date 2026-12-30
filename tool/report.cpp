@@ -54,6 +54,24 @@ std::string report_summary(const Result &r) {
 
   // Bytes per function and target (-1: absent on that target).
   size_t nt = r.targets.size();
+
+  // Same IR: groups are IR instructions; how many with code on the first
+  // target also have code on each other target.
+  if (r.meta.mode == MODE_SAME_IR && nt > 1) {
+    add(out, "\nsame IR (from %s):\n", view(r, r.targets[0].name).c_str());
+    for (size_t t = 1; t < nt; ++t) {
+      u32 first = 0, both = 0, only = 0;
+      for (u32 g = 0; g < r.groups.size(); ++g) {
+        bool a = r.group_bytes[g * nt] > 0, b = r.group_bytes[g * nt + t] > 0;
+        first += a, both += a && b, only += b && !a;
+      }
+      std::string a = view(r, r.targets[0].name), b = view(r, r.targets[t].name);
+      add(out, "  %s: %u IR instructions with code, %u of them also on %s (%.1f%%)\n", a.c_str(), first, both, b.c_str(),
+          first ? 100.0 * both / first : 100.0);
+      add(out, "  %s: %u IR instructions with code, %u of them also on %s (%.1f%%)\n", b.c_str(), both + only, both,
+          a.c_str(), both + only ? 100.0 * both / (both + only) : 100.0);
+    }
+  }
   std::vector<long long> bytes(r.functions.size() * nt, -1);
   for (const FuncTarget &ft : r.func_targets) {
     long long &b = bytes[ft.function * nt + ft.target];
