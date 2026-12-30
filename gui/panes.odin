@@ -84,6 +84,16 @@ build_panes :: proc(r: ^format.Result) -> [dynamic]Pane {
 		k := u64(loc.file) << 32 | u64(loc.line)
 		if k not_in line_group do line_group[k] = l.group
 	}
+	// Call sites (#39): the line of the outermost call also shows the colour of
+	// the code inlined there, unless it has code of its own.
+	for l in r.ir_lines {
+		if l.kind != .Inst || l.group == format.NONE || l.loc == format.NONE do continue
+		site := l.loc
+		for r.locs[site].inlined_at != format.NONE do site = r.locs[site].inlined_at
+		if site == l.loc do continue
+		k := u64(r.locs[site].file) << 32 | u64(r.locs[site].line)
+		if k not_in line_group do line_group[k] = l.group
+	}
 	for f, fi in r.files {
 		append(&src.lines, Line{text = cstr(fmt.tprintf("== %s", format.str(r, f.path))), group = format.NONE, ref = format.NONE})
 		for i in 0 ..< f.line_count {
@@ -186,6 +196,10 @@ draw_pane :: proc(st: ^State, p: ^Pane, h: f32) {
 		if p.kind == .Machine && l.reason != .None do colour = {90, 90, 90, 255}
 		if p.kind == .Machine && l.kind == u8(format.Mc_Kind.Function) do colour = {0, 70, 140, 255}
 		draw_text(l.text, {p.x + p.gutter_w, y + 1}, colour)
+		if text, rect, ok := badge(st, p, l, y); ok {
+			rl.DrawRectangleRec(rect, {60, 60, 60, 220})
+			draw_text(text, {rect.x + 5, y + 1}, rl.WHITE)
+		}
 	}
 	rl.DrawLineEx({p.x + p.w - 0.5, 0}, {p.x + p.w - 0.5, h}, 1, rl.GRAY)
 }
@@ -211,5 +225,71 @@ draw_connectors :: proc(st: ^State, h: f32) {
 			if yb < 0 || yb > h do continue
 			rl.DrawLineBezier({x0, ya}, {x1, yb}, 2, group_colour(r, g, 160))
 		}
+	}
+}
+
+// Where the code of one source line is (#38): one entry per function and
+// inline site. A line with several gets a badge in the source pane.
+Site :: struct {
+	function:   u32,
+	inlined_at: u32, // the call site's location, format.NONE if not inlined
+}
+
+// Source line (index into source_lines) -> its sites, for lines with more than one.
+build_sites :: proc(r: ^format.Result) -> map[u32][dynamic]Site {
+	sites: map[u32][dynamic]Site
+	for l in r.ir_lines {
+		if l.kind != .Inst || l.loc == format.NONE || (l.state != .Code && l.state != .Target_Only && l.state != .Folded) do continue
+		loc := r.locs[l.loc]
+		if loc.line == 0 || loc.line > r.files[loc.file].line_count do continue
+		line := r.files[loc.file].first_line + loc.line - 1
+		site := Site{l.function, loc.inlined_at}
+		if line not_in sites do sites[line] = make([dynamic]Site)
+		if !slice_contains(sites[line][:], site) do append(&sites[line], site)
+	}
+	for line, s in sites do if len(s) < 2 {
+		delete(s)
+		delete_key(&sites, line)
+	}
+	return sites
+}
+
+slice_contains :: proc(s: []Site, x: Site) -> bool {
+	for y in s do if y == x do return true
+	return false
+}
+
+// The badge of a source line with several sites: its text and rectangle.
+badge :: proc(st: ^State, p: ^Pane, line: Line, y: f32) -> (text: cstring, rect: rl.Rectangle, ok: bool) {
+	s, found := st.sites[line.ref]
+	if !found || p.kind != .Source do return
+	inlined := false
+	for x in s do if x.inlined_at != format.NONE do inlined = true
+	text = fmt.ctprintf(inlined ? "inlined x%d" : "in %d functions", len(s))
+	w := measure(text) + 10
+	return text, {p.x + p.w - w - 4, y + 1, w, LINE_H - 2}, true
+}
+
+// Describes a site: "function, inlined at file:line:col".
+site_text :: proc(r: ^format.Result, s: Site) -> string {
+	name := function_name(r, s.function)
+	if s.inlined_at == format.NONE do return name
+	l := r.locs[s.inlined_at]
+	return fmt.tprintf("%s, inlined at %s:%d:%d", name, format.str(r, r.files[l.file].path), l.line, l.col)
+}
+
+// Moves the IR and machine panes to the next site of a source line.
+next_site :: proc(st: ^State, line: u32) {
+	r := &st.result
+	s := st.sites[line]
+	k := (st.site_cursor[line] + 1) % len(s)
+	st.site_cursor[line] = k
+	site := s[k]
+	for l, i in r.ir_lines {
+		if l.kind != .Inst || l.function != site.function || l.loc == format.NONE do continue
+		loc := r.locs[l.loc]
+		if loc.inlined_at != site.inlined_at || r.files[loc.file].first_line + loc.line - 1 != line do continue
+		select_ref(st, .IR, int(l.target), u32(i))
+		return
 	}
 }

@@ -93,7 +93,7 @@ picker_body :: proc(st: ^State) {
 	for t in r.targets do header = fmt.tprintf("%s  %s", header, format.str(r, t.name))
 	mu.label(ctx, header)
 	for f, fi in r.functions {
-		name := format.str(r, f.name)
+		name := function_name(r, u32(fi))
 		if filter != "" && !strings.contains(name, filter) do continue
 		bytes := function_bytes(r, u32(fi))
 		label := name
@@ -132,6 +132,7 @@ inspector_body :: proc(st: ^State) {
 		mu.text(ctx, fmt.tprintf("source line %s", l.gutter))
 	case .IR:
 		ir := r.ir_lines[l.ref]
+		mu.text(ctx, fmt.tprintf("function: %s (%s)", function_name(r, ir.function), format.str(r, r.functions[ir.function].name)))
 		mu.text(ctx, fmt.tprintf("IR (%s)\n%s\nstate: %v", format.str(r, r.targets[ir.target].name), format.str(r, ir.text), ir.state))
 		if ir.loc != format.NONE do mu.text(ctx, fmt.tprintf("source: %s", loc_text(r, ir.loc)))
 		for k in ir.folded_first ..< ir.folded_first + ir.folded_count {
@@ -143,6 +144,7 @@ inspector_body :: proc(st: ^State) {
 		for k in ir.info_first ..< ir.info_first + ir.info_count do mu.text(ctx, fmt.tprintf("%s: %s", format.str(r, r.infos[k].label), format.str(r, r.infos[k].value)))
 	case .Machine:
 		m := r.mc_lines[l.ref]
+		mu.text(ctx, fmt.tprintf("function: %s (%s)", function_name(r, m.function), format.str(r, r.functions[m.function].name)))
 		hex := ""
 		for b in transmute([]u8)format.str(r, m.bytes) do hex = fmt.tprintf("%s%02x", hex, b)
 		mu.text(ctx, fmt.tprintf("%s\naddress 0x%x, %d bytes: %s\nclass: %v", format.str(r, m.text), m.addr, m.size, hex, m.class))
@@ -229,7 +231,7 @@ summary_body :: proc(st: ^State) {
 		ba, bb := function_bytes(r, a), function_bytes(r, b)
 		n := len(ba)
 		switch st.sort {
-		case .Name: return format.str(r, r.functions[a].name) < format.str(r, r.functions[b].name)
+		case .Name: return function_name(r, a) < function_name(r, b)
 		case .Size: return max(ba[0], ba[n - 1]) > max(bb[0], bb[n - 1])
 		case .Coverage: return coverage(r, a) < coverage(r, b)
 		case .Delta: return abs(ba[n - 1] - ba[0]) > abs(bb[n - 1] - bb[0])
@@ -239,7 +241,7 @@ summary_body :: proc(st: ^State) {
 	mu.layout_row(ctx, {-1}, 0)
 	for f in rows {
 		b := function_bytes(r, f)
-		label := fmt.tprintf("%-28s", format.str(r, r.functions[f].name))
+		label := fmt.tprintf("%-28s", function_name(r, f))
 		for x in b do label = fmt.tprintf("%s %7s", label, x < 0 ? "-" : fmt.tprintf("%d", x))
 		// Odin pads numbers with zeros when given a width: format first, then pad the string.
 		if nt > 1 do label = fmt.tprintf("%s %7s", label, fmt.tprintf("%+d", max(b[nt - 1], 0) - max(b[0], 0)))
@@ -247,4 +249,10 @@ summary_body :: proc(st: ^State) {
 		if target_only[f] do label = fmt.tprintf("%s  target-only IR", label)
 		if .SUBMIT in mu.button(ctx, label, .NONE, {}) do go_to_function(st, f)
 	}
+}
+
+// A function's readable name: demangled (C++, Rust) if there is one.
+function_name :: proc(r: ^format.Result, f: u32) -> string {
+	fn := r.functions[f]
+	return fn.demangled.len > 0 ? format.str(r, fn.demangled) : format.str(r, fn.name)
 }

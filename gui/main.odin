@@ -39,6 +39,8 @@ State :: struct {
 	only_target_only: bool,
 	sort:             Summary_Sort,
 	dragging:         int,
+	sites:            map[u32][dynamic]Site, // source line -> where its code is (#38)
+	site_cursor:      map[u32]int,
 }
 
 font: rl.Font
@@ -156,7 +158,10 @@ main :: proc() {
 	st.mu.text_width = mu_text_width
 	st.mu.text_height = mu_text_height
 
-	if err == "" do st.panes = build_panes(&st.result)
+	if err == "" {
+		st.panes = build_panes(&st.result)
+		st.sites = build_sites(&st.result)
+	}
 	st.show_summary = start_summary
 	for f, fi in st.result.functions do if start_function != "" && format.str(&st.result, f.name) == start_function {
 		go_to_function(st, u32(fi))
@@ -198,7 +203,12 @@ main :: proc() {
 				right.w = end - right.x
 			} else if rl.IsMouseButtonPressed(.LEFT) {
 				p := &st.panes[st.anchor]
-				if i := line_at(p, mouse.y); i >= 0 do select_line(st, p, i)
+				if i := line_at(p, mouse.y); i >= 0 {
+					// A click on a source line's badge goes to its next site (#38).
+					_, rect, has_badge := badge(st, p, p.lines[i], HEADER_H + f32(i - int(p.scroll)) * LINE_H)
+					if has_badge && rl.CheckCollisionPointRec(mouse, rect) do next_site(st, p.lines[i].ref)
+					else do select_line(st, p, i)
+				}
 			}
 			wheel := rl.GetMouseWheelMove()
 			if wheel != 0 {
@@ -250,7 +260,18 @@ main :: proc() {
 		// Hover: the whole line, which may be cut off by the pane width.
 		if !over_ui {
 			p := &st.panes[st.anchor]
-			if i := line_at(p, mouse.y); i >= 0 && measure(p.lines[i].text) + p.gutter_w > p.w {
+			i := line_at(p, mouse.y)
+			_, rect, has_badge := badge(st, p, i >= 0 ? p.lines[i] : {}, HEADER_H + f32(i - int(p.scroll)) * LINE_H)
+			if i >= 0 && has_badge && rl.CheckCollisionPointRec(mouse, rect) {
+				// The badge's sites, one per line; a click cycles through them.
+				tip := fmt.tprintf("click to go to the next one:")
+				for s in st.sites[p.lines[i].ref] do tip = fmt.tprintf("%s\n%s", tip, site_text(&st.result, s))
+				ctip := fmt.ctprintf("%s", tip)
+				size := rl.MeasureTextEx(font, ctip, FONT_SIZE, 0)
+				x := min(mouse.x + 12, w - size.x - 12)
+				rl.DrawRectangleRec({x, mouse.y + 14, size.x + 10, size.y + 6}, {255, 255, 225, 245})
+				draw_text(ctip, {x + 5, mouse.y + 17}, rl.BLACK)
+			} else if i >= 0 && measure(p.lines[i].text) + p.gutter_w > p.w {
 				size := rl.MeasureTextEx(font, p.lines[i].text, FONT_SIZE, 0)
 				x := min(mouse.x + 12, w - size.x - 12)
 				rl.DrawRectangleRec({x, mouse.y + 14, size.x + 10, size.y + 6}, {255, 255, 225, 245})
