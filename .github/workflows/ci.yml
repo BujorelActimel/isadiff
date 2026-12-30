@@ -14,7 +14,8 @@ jobs:
         run: |
           wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23
           sudo apt-get install -y llvm-23-dev libpolly-23-dev libzstd-dev zlib1g-dev libedit-dev cmake ninja-build jq \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev # the GUI (raylib)
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev \
+            xvfb libgl1-mesa-dri fonts-dejavu-core # the GUI (raylib); its tests under Xvfb
 
       - name: Cache Odin
         id: odin-cache
@@ -40,8 +41,8 @@ jobs:
       - name: Build
         run: cmake --build build && cmake --build build --target gui
 
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
+      - name: Test (GUI tests under a virtual X server)
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" ctest --test-dir build --output-on-failure
 
   macos:
     runs-on: macos-latest # arm64
