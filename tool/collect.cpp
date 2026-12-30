@@ -169,10 +169,21 @@ struct Collector {
           m.group = id ? id_group[id] : NONE;
           if (m.kind == MC_CODE && m.group == NONE)
             m.reason = REASON_UNKNOWN; // classified by #19
-          if (!in.opcode_name.empty()) {
-            m.info_first = info("MC", in.opcode_name);
-            m.info_count = 1;
+          m.info_first = u32(r.infos.size());
+          if (!in.opcode_name.empty())
+            info("MC", in.opcode_name);
+          // From the MIR instruction it came from (#18).
+          if (u32 mfi = u.links.fn.empty() ? NONE : u.links.fn[it->second]; mfi != NONE && u.links.inst[i] != NONE) {
+            const MirInst &mi = u.mir.functions[mfi].insts[u.links.inst[i]];
+            info("MIR", mi.opcode);
+            if (mi.flags & MIR_FRAME_SETUP)
+              info("frame", "prologue (frame-setup)");
+            if (mi.flags & MIR_FRAME_DESTROY)
+              info("frame", "epilogue (frame-destroy)");
+          } else if (u.links.padding.size() > i && u.links.padding[i]) {
+            info("padding", "alignment added by the assembler");
           }
+          m.info_count = u32(r.infos.size()) - m.info_first;
           r.mc_lines.push_back(m);
         }
       }
@@ -206,7 +217,7 @@ std::string collect(const Build &b, Result &r) {
   for (const Unit &u : b.units) {
     // UnitData is large and holds the object's memory: one at a time.
     auto d = std::make_unique<UnitData>();
-    if (std::string err = load_unit(u.object, u.sidetable, *d); !err.empty())
+    if (std::string err = load_unit(u.object, u.sidetable, *d, u.mir); !err.empty())
       return u.object + ": " + err;
     Target &t = r.targets[u.target];
     if (t.triple.len == 0) {
